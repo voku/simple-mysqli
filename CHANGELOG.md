@@ -4,6 +4,7 @@ Changelog
 8.4.1 (2026-12-17)
 
 - fix PHP 8.2+ deprecation notice: replace `"${offset}"` string interpolation in "Result" with `"{$offset}"`
+- require "voku/simple-cache" `~6.0` (was `~4.0`); simple-cache 6 requires PHP >= 8.0, so on PHP 7 Composer keeps installing 8.4.0
 
 8.4.0 (2026-12-17)
 

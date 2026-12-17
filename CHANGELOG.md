@@ -1,6 +1,10 @@
 Changelog
 =========
 
+unreleased
+
+- allow "voku/portable-utf8" `^7.0` next to `^6.x` (7.0 requires "voku/portable-ascii" `^3.0`); the "UTF8" methods used here (cleanup, html_entity_decode, json_encode, str_replace_last) return the same results with both
+
 8.3.1 (2022-07-29)
 
 - fix sql syntax of "BETWEEN" queries

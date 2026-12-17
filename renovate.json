@@ -6,11 +6,11 @@
   "forkProcessing": "enabled",
   "packageRules": [
     {
-      "description": "PHPUnit 13 needs PHP >= 8.4, but this package supports PHP >= 7.0; raise this cap when the minimum PHP version allows it",
+      "description": "Stay on PHPUnit 9 or lower: newer PHPUnit majors need a newer PHP than this package supports (PHP >= 7.0) and changes to the tests; raise this cap when the tests are upgraded",
       "matchPackageNames": [
         "phpunit/phpunit"
       ],
-      "allowedVersions": "<13"
+      "allowedVersions": "<10"
     }
   ]
 }

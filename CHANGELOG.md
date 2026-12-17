@@ -4,7 +4,8 @@ Changelog
 unreleased
 
 - fix PHP >= 8.1: "Prepare::execute()" is compatible with "mysqli_stmt::execute(?array $params = null)" again (before, loading the class was a fatal error); the optional "$params" are passed on to "mysqli_stmt::execute()"
-- allow "voku/portable-utf8" `^7.0` next to `^6.x` (7.0 requires "voku/portable-ascii" `^3.0`); the "UTF8" methods used here (cleanup, html_entity_decode, json_encode, str_replace_last) return the same results with both; installing 7.x needs "voku/phonetic-algorithms" >= 5.1 (5.0 still requires portable-utf8 `~6.0`)
+- allow "voku/portable-utf8" `^7.0` next to `^6.x` (7.0 requires "voku/portable-ascii" `^3.0`); the "UTF8" methods used here (cleanup, html_entity_decode, json_encode, str_replace_last) return the same results with both; installing 7.x needs "voku/phonetic-algorithms" 6.0 (5.0 still requires portable-utf8 `~6.0`)
+- allow "voku/phonetic-algorithms" `^6.0` next to `~5.0`: the API used here ("Phonetic::phonetic_matches()") is unchanged; 6.0 adds languages and changes some "PhoneticGerman" codes (e.g. "C" after "R"), so codes stored from an older version can differ
 
 8.3.1 (2022-07-29)
 

@@ -192,9 +192,12 @@ final class Prepare extends \mysqli_stmt
      *                           "int" (affected_rows) by "<b>UPDATE / DELETE</b>"-queries<br />
      *                           "true" by e.g. "DROP"-queries<br />
      *                           "false" on error
+     *
+     * @param array|null $params <p>PHP >= 8.1: values for the "?" placeholders, as in "mysqli_stmt::execute()"
+     *                           (bound as strings); "null" uses the values bound before (e.g. via "bind_param()")</p>
      */
     #[\ReturnTypeWillChange]
-    public function execute() // TODO: php 8.1 use "?array $params = null" here
+    public function execute($params = null)
     {
         if ($this->_use_bound_parameters_interpolated === true) {
             $this->interpolateQuery();
@@ -203,7 +206,7 @@ final class Prepare extends \mysqli_stmt
         }
 
         $query_start_time = \microtime(true);
-        $result = parent::execute();
+        $result = $params === null ? parent::execute() : parent::execute($params);
         $query_duration = \microtime(true) - $query_start_time;
 
         if ($result === true) {

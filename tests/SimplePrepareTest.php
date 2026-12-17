@@ -253,6 +253,31 @@ final class SimplePrepareTest extends \PHPUnit\Framework\TestCase
         static::assertSame('tpl_test_new123123', $data['page_template']);
     }
 
+    public function testSelectWithExecuteParams()
+    {
+        if (\PHP_VERSION_ID < 80100) {
+            static::markTestSkipped('mysqli_stmt::execute() accepts $params since PHP 8.1');
+        }
+
+        $this->setUpNonVoid();
+
+        $data = [
+            'page_template' => 'tpl_test_execute_params',
+            'page_type'     => 'ö\'ä"ü',
+        ];
+
+        $page_id = $this->db->insert($this->tableName, $data);
+
+        $prepare = $this->db->prepare('SELECT * FROM ' . $this->tableName . ' WHERE page_id = ?');
+
+        $result = $prepare->execute([$page_id]);
+        $data = $result->fetchArray();
+
+        static::assertSame($page_id, $data['page_id']);
+        static::assertSame('tpl_test_execute_params', $data['page_template']);
+        static::assertSame('ö\'ä"ü', $data['page_type']);
+    }
+
     public function testInsertWithBindParamHelperV2()
     {
         $this->setUpNonVoid();

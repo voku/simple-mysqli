@@ -1,7 +1,7 @@
 Changelog
 =========
 
-unreleased
+8.4.0 (2026-12-17)
 
 - fix PHP >= 8.1: "Prepare::execute()" is compatible with "mysqli_stmt::execute(?array $params = null)" again (before, loading the class was a fatal error); the optional "$params" are passed on to "mysqli_stmt::execute()"
 - allow "voku/portable-utf8" `^7.0` next to `^6.x` (7.0 requires "voku/portable-ascii" `^3.0`); the "UTF8" methods used here (cleanup, html_entity_decode, json_encode, str_replace_last) return the same results with both; installing 7.x needs "voku/phonetic-algorithms" 6.0 (5.0 still requires portable-utf8 `~6.0`)

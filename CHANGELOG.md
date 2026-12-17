@@ -1,7 +1,7 @@
 Changelog
 =========
 
-8.4.1 (unreleased)
+8.4.1 (2026-12-17)
 
 - fix PHP 8.2+ deprecation notice: replace `"${offset}"` string interpolation in "Result" with `"{$offset}"`
 

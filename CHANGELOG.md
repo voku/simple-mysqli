@@ -1,6 +1,10 @@
 Changelog
 =========
 
+unreleased
+
+- fix PHP >= 8.1: "Prepare::execute()" is compatible with "mysqli_stmt::execute(?array $params = null)" again (before, loading the class was a fatal error); the optional "$params" are passed on to "mysqli_stmt::execute()"
+
 8.3.1 (2022-07-29)
 
 - fix sql syntax of "BETWEEN" queries

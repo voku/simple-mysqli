@@ -1,6 +1,10 @@
 Changelog
 =========
 
+8.4.1 (unreleased)
+
+- fix PHP 8.2+ deprecation notice: replace `"${offset}"` string interpolation in "Result" with `"{$offset}"`
+
 8.4.0 (2026-12-17)
 
 - fix PHP >= 8.1: "Prepare::execute()" is compatible with "mysqli_stmt::execute(?array $params = null)" again (before, loading the class was a fatal error); the optional "$params" are passed on to "mysqli_stmt::execute()"

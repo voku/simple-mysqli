@@ -1,9 +1,10 @@
 Changelog
 =========
 
-Unreleased
+8.4.2 (2026-12-18)
 
 - fix "Helper::phoneticSearch()": a NULL value in the searched column no longer throws a TypeError (the row is skipped, it has no words to match), and native INT/FLOAT values from mysqlnd are searched as strings
+- allow "symfony/property-access" `~8.0` next to `~2.8 || ~3.3 || ~4.0 || ~5.0 || ~6.0`
 
 8.4.1 (2026-12-17)
 

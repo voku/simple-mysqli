@@ -193,6 +193,58 @@ final class SimpleHelperTest extends \PHPUnit\Framework\TestCase
         );
     }
 
+    public function testPhoneticSearchSkipsNullValues()
+    {
+        $this->setUpNonVoid();
+
+        $template = 'tpl_test_phonetic_null';
+        $this->db->delete($this->tableName, ['page_template' => $template]);
+
+        $this->db->insert($this->tableName, ['page_template' => $template, 'page_type' => null]);
+        $idMatch = $this->db->insert($this->tableName, ['page_template' => $template, 'page_type' => 'Moelleken']);
+        static::assertGreaterThan(1, $idMatch);
+
+        try {
+            $result = Helper::phoneticSearch(
+                'Mölecken',
+                'page_type',
+                'page_id',
+                'de',
+                $this->tableName,
+                ['page_template' => $template]
+            );
+        } finally {
+            // Other tests read every row of the shared table and expect page_type to be set.
+            $this->db->delete($this->tableName, ['page_template' => $template]);
+        }
+
+        // The NULL row has no words to match, so only the other row is found.
+        static::assertSame([$idMatch => ['Mölecken' => 'Moelleken']], $result);
+    }
+
+    public function testPhoneticSearchInAnIntegerColumn()
+    {
+        $this->setUpNonVoid();
+
+        $template = 'tpl_test_phonetic_int';
+        $this->db->delete($this->tableName, ['page_template' => $template]);
+
+        $id = $this->db->insert($this->tableName, ['page_template' => $template, 'page_type' => 'Moelleken']);
+        static::assertGreaterThan(1, $id);
+
+        // mysqlnd returns INT columns as PHP integers; they are searched as their string form, which has no words.
+        $result = Helper::phoneticSearch(
+            'Moelleken',
+            'page_id',
+            'page_id',
+            'de',
+            $this->tableName,
+            ['page_template' => $template]
+        );
+
+        static::assertSame([], $result);
+    }
+
     public function testPhoneticSearchWithCache()
     {
         $this->setUpNonVoid();

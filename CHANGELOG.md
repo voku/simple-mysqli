@@ -1,6 +1,10 @@
 Changelog
 =========
 
+Unreleased
+
+- fix "Helper::phoneticSearch()": a NULL value in the searched column no longer throws a TypeError (the row is skipped, it has no words to match), and native INT/FLOAT values from mysqlnd are searched as strings
+
 8.4.1 (2026-12-17)
 
 - fix PHP 8.2+ deprecation notice: replace `"${offset}"` string interpolation in "Result" with `"{$offset}"`

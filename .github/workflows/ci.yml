@@ -37,7 +37,7 @@ jobs:
           mysql -uroot -e "USE mysql_test; CREATE TABLE test_page ( page_id int(16) NOT NULL auto_increment, page_template varchar(255), page_type varchar(255), PRIMARY KEY (page_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;"
           mysql -uroot -e "SELECT VERSION();"
 
-      - uses: shivammathur/setup-php@2.40.0
+      - uses: shivammathur/setup-php@2.41.0
         with:
           php-version: ${{ matrix.php }}
           extensions: mysqli, pdo_mysql

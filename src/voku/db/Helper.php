@@ -253,7 +253,12 @@ class Helper
         $dataToSearchIn = [];
         /** @noinspection PhpAssignmentInConditionInspection */
         while ($tmpArray = $result->fetchArray()) {
-            $dataToSearchIn[$tmpArray[$idFieldName]] = $tmpArray[$searchFieldName];
+            // A NULL value has no words to match. Native INT and FLOAT values (mysqlnd) are searched as their string form.
+            if ($tmpArray[$searchFieldName] === null) {
+                continue;
+            }
+
+            $dataToSearchIn[$tmpArray[$idFieldName]] = (string) $tmpArray[$searchFieldName];
         }
 
         $phonetic = new \voku\helper\Phonetic($language);

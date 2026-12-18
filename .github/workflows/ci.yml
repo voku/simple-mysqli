@@ -50,3 +50,7 @@ jobs:
 
       - name: Run PHPUnit
         run: php vendor/bin/phpunit -c phpunit.xml --no-coverage
+
+      - name: Run PHPStan
+        if: ${{ matrix.php == '8.5' }}
+        run: php vendor/bin/phpstan analyse --no-progress

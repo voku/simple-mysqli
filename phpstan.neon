@@ -1,11 +1,22 @@
 parameters:
     level: 8
+    # the public API also checks its arguments at runtime for callers without strict types
+    treatPhpDocTypesAsCertain: false
     paths:
         - %currentWorkingDirectory%/src/
     reportUnmatchedIgnoredErrors: false
-    checkMissingIterableValueType: false
-    checkGenericClassInNonGenericObjectType: false
     ignoreErrors:
+        # PHPStan 2 dropped checkMissingIterableValueType and checkGenericClassInNonGenericObjectType;
+        # these identifiers keep both checks off, as before
+        - identifier: missingType.iterableValue
+        - identifier: missingType.generics
+        # Doctrine DBAL 2 API: composer allows DBAL 2 and 3, PHPStan sees the DBAL 3 that CI installs
+        -
+            identifier: class.notFound
+            message: '#Doctrine\\DBAL\\Driver\\(PDOConnection|PDOStatement|Mysqli\\MysqliConnection|Mysqli\\MysqliStatement)\b#'
+        -
+            identifier: method.notFound
+            message: '#Call to an undefined method .*Doctrine\\DBAL\\.*::(errorInfo|ping|columnCount|rowCount|fetchAll|fetch)\(\)\.#'
         # false-positive
         - '/call_user_func_array expects callable/'
         - '/Argument of an invalid type \(array\)\|object supplied for foreach, only iterables are supported\./'

@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Unreleased
+8.4.3 (2026-12-18)
 
 - allow "symfony/property-access" `~7.0`: 8.4.2 allowed 6.x and 8.x but skipped 7.x, so PHP 8.2 and 8.3 (Symfony 8 needs PHP 8.4) stayed on 6.4
 

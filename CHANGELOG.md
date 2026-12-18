@@ -1,7 +1,7 @@
 Changelog
 =========
 
-Unreleased
+8.4.4 (2026-12-18)
 
 - fix "DB::connect()" with Doctrine: the connect error message contains the error info again (it ended in "1" and the info was printed instead)
 - fix "DB::ping()": returns false instead of nothing when there is no usable connection

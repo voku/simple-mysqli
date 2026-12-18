@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+
+- fix "DB::connect()" with Doctrine: the connect error message contains the error info again (it ended in "1" and the info was printed instead)
+- fix "DB::ping()": returns false instead of nothing when there is no usable connection
+- fix warning handling: a failed "mysqli::get_warnings()" call no longer leads to an error
+- "DB::affected_rows()" always returns an int; "Prepare" always passes a "values" list when it binds interpolated parameters
+- CI runs PHPStan 2 (level 8) on "src/"
+
 8.4.3 (2026-12-18)
 
 - allow "symfony/property-access" `~7.0`: 8.4.2 allowed 6.x and 8.x but skipped 7.x, so PHP 8.2 and 8.3 (Symfony 8 needs PHP 8.4) stayed on 6.4

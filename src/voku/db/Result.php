@@ -634,7 +634,7 @@ final class Result implements \Countable, \SeekableIterator, \ArrayAccess
 
         if (\is_object($class)) {
             $classTmpOrig = $class;
-        } elseif ($class && $params) {
+        } elseif ($params) {
             $reflectorTmp = new \ReflectionClass($class);
             $classTmpOrig = $reflectorTmp->newInstanceArgs($params);
         } else {
@@ -981,7 +981,7 @@ final class Result implements \Countable, \SeekableIterator, \ArrayAccess
 
         if (\is_object($class)) {
             $classTmp = $class;
-        } elseif ($class && $params) {
+        } elseif ($params) {
             $reflectorTmp = new \ReflectionClass($class);
             $classTmp = $reflectorTmp->newInstanceArgs($params);
         } else {
@@ -1116,7 +1116,7 @@ final class Result implements \Countable, \SeekableIterator, \ArrayAccess
 
         if (\is_object($class)) {
             $classTmp = $class;
-        } elseif ($class && $params) {
+        } elseif ($params) {
             $reflectorTmp = new \ReflectionClass($class);
             $classTmp = $reflectorTmp->newInstanceArgs($params);
         } else {

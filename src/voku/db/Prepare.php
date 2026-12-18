@@ -83,6 +83,7 @@ final class Prepare extends \mysqli_stmt
     {
         $arguments = [];
         $arguments['type'] = '';
+        $arguments['values'] = [];
 
         foreach ($this->_boundParams as $param) {
             $arguments['type'] .= $param['type'];

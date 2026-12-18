@@ -632,7 +632,7 @@ final class DB
             &&
             $this->mysqli_link instanceof \mysqli
         ) {
-            return \mysqli_affected_rows($this->mysqli_link);
+            return (int) \mysqli_affected_rows($this->mysqli_link);
         }
 
         return (int) $this->affected_rows;
@@ -709,8 +709,6 @@ final class DB
             $this->mysqli_link = null;
 
             if ($connectedBefore) {
-                \assert($this->doctrine_connection instanceof \Doctrine\DBAL\Connection);
-
                 return !$this->doctrine_connection->isConnected();
             }
 
@@ -813,7 +811,7 @@ final class DB
             $this->mysqli_link = $mysqli_link;
 
             if (Helper::isMysqlndIsUsed()) {
-                \mysqli_options($this->mysqli_link, \MYSQLI_OPT_INT_AND_FLOAT_NATIVE, true);
+                \mysqli_options($this->mysqli_link, \MYSQLI_OPT_INT_AND_FLOAT_NATIVE, 1);
             }
 
             if ($this->ssl) {
@@ -829,7 +827,7 @@ final class DB
                     throw new DBConnectException('Error connecting to mysql server: cacert not defined');
                 }
 
-                \mysqli_options($this->mysqli_link, \MYSQLI_OPT_SSL_VERIFY_SERVER_CERT, true);
+                \mysqli_options($this->mysqli_link, \MYSQLI_OPT_SSL_VERIFY_SERVER_CERT, 1);
 
                 \mysqli_ssl_set(
                     $this->mysqli_link,
@@ -887,7 +885,7 @@ final class DB
         }
 
         if (!$this->connected) {
-            $error = 'Error connecting to mysql server: ' . \print_r($this->doctrine_connection ? $this->doctrine_connection->errorInfo() : [], false);
+            $error = 'Error connecting to mysql server: ' . \print_r($this->doctrine_connection ? $this->doctrine_connection->errorInfo() : [], true);
             $this->debug->displayError($error, false);
 
             throw new DBConnectException($error, 101);
@@ -1717,7 +1715,7 @@ final class DB
                 // log the error query
                 $this->debug->logQuery($sql, $query_duration, 0, true);
 
-                return $this->queryErrorHandling(\mysqli_error($this->mysqli_link) ?? '', \mysqli_errno($this->mysqli_link), $sql, false, true);
+                return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql, false, true);
             }
         } else {
 
@@ -1794,6 +1792,8 @@ final class DB
         if ($this->mysqli_link instanceof \mysqli) {
             return \mysqli_ping($this->mysqli_link);
         }
+
+        return false;
     }
 
     /**
@@ -2036,7 +2036,7 @@ final class DB
         }
 
         if ($this->mysqli_link) {
-            return $this->queryErrorHandling(\mysqli_error($this->mysqli_link) ?? '', \mysqli_errno($this->mysqli_link), $sql, $params);
+            return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql, $params);
         }
 
         return false;
@@ -2051,6 +2051,10 @@ final class DB
     {
         if ($this->mysqli_link && $this->mysqli_link->warning_count > 0) {
             $warningTmp = $this->mysqli_link->get_warnings();
+            if ($warningTmp === false) {
+                return;
+            }
+
             do {
                 $warningTmpStr = \print_r($warningTmp, true);
                 // e.g.: sql mode 'NO_AUTO_CREATE_USER' is deprecated)
@@ -2335,7 +2339,9 @@ final class DB
      *                                 <strong>true</strong> => Convert to string var1,var2,var3...<br />
      *                                 <strong>null</strong> => Convert the array into null, every time.
      *
-     * @return array<int|string, array|float|int|string>|float|int|string
+     * @return array<array-key, float|int|string>|float|int|string
+     *
+     * @phpstan-return ($var is array ? ($convert_array is false ? array<array-key, float|int|string> : string) : float|int|string)
      */
     public function secure($var, $convert_array = true)
     {

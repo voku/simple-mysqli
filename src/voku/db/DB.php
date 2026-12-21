@@ -357,7 +357,8 @@ final class DB
      * @param array  $arrayPair
      * @param string $glue <p>This is the separator: "," for the "SET"-part, "AND" for the "WHERE"-part.</p>
      *
-     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is invalid or used in the "WHERE"-part</p>
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is invalid or used in the "WHERE"-part, or if a
+     *                                   value in the "WHERE"-part is an empty array</p>
      *
      * @return string
      *
@@ -460,6 +461,9 @@ final class DB
                     $_value = '(' . \implode(',', $_value) . ')';
                 } elseif ($_connector === 'NOT BETWEEN' || $_connector === 'BETWEEN') {
                     $_value = \implode(' AND ', $_value);
+                } elseif ($glue !== ',' && $_value === []) {
+                    // an empty array has no value to compare with, so the condition would be missing in the "WHERE"
+                    throw new \InvalidArgumentException('Invalid empty array as value in the "WHERE"-array.');
                 } elseif (\strpos($firstKey, ' +') !== false || \strpos($firstKey, ' -') !== false) {
                     // "['page_template' => ['page_template +' => 1]]" => "`page_template` = `page_template` + 1"
                     //
@@ -911,7 +915,8 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
-     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way</p>
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way, or if a value in the
+     *                                   "$where"-array is an empty array</p>
      *
      * @return false|int
      *                   <p>false on error</p>
@@ -1693,7 +1698,7 @@ final class DB
                         $errorCode = 1;
                     }
 
-                    return $this->queryErrorHandling($queryException->getMessage(), (int) $errorCode, $sql, false, true);
+                    return $this->queryErrorHandling($queryException->getMessage(), (int) $errorCode, $sql, true);
                 }
             }
         } elseif ($this->mysqli_link) {
@@ -1724,14 +1729,14 @@ final class DB
                 // log the error query
                 $this->debug->logQuery($sql, $query_duration, 0, true);
 
-                return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql, false, true);
+                return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql, true);
             }
         } else {
 
             // log the error query
             $this->debug->logQuery($sql, 0, 0, true);
 
-            return $this->queryErrorHandling('no database connection', 1, $sql, false, true);
+            return $this->queryErrorHandling('no database connection', 1, $sql, true);
         }
 
         // return the result only if there was a "SELECT"-query
@@ -2041,11 +2046,11 @@ final class DB
                 $errorCode = 1;
             }
 
-            return $this->queryErrorHandling($queryException->getMessage(), (int) $errorCode, $sql, $params);
+            return $this->queryErrorHandling($queryException->getMessage(), (int) $errorCode, $sql);
         }
 
         if ($this->mysqli_link) {
-            return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql, $params);
+            return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql);
         }
 
         return false;
@@ -2092,7 +2097,6 @@ final class DB
                         $warningTmp->errno,
                         $query,
                         false,
-                        false,
                         false
                     );
                 }
@@ -2103,12 +2107,11 @@ final class DB
     /**
      * Error-handling for the sql-query.
      *
-     * @param string     $errorMessage
-     * @param int        $errorNumber
-     * @param string     $sql
-     * @param array|bool $sqlParams <p>false if there wasn't any parameter</p>
-     * @param bool       $sqlMultiQuery
-     * @param bool       $force_exception_after_error
+     * @param string $errorMessage
+     * @param int    $errorNumber
+     * @param string $sql <p>The executed sql query-string, so with the values of all parameters.</p>
+     * @param bool   $sqlMultiQuery
+     * @param bool   $force_exception_after_error
      *
      * @throws QueryException
      * @throws DBGoneAwayException
@@ -2119,7 +2122,6 @@ final class DB
         string $errorMessage,
         int $errorNumber,
         string $sql,
-        $sqlParams = false,
         bool $sqlMultiQuery = false,
         bool $force_exception_after_error = null
     ) {
@@ -2146,8 +2148,11 @@ final class DB
             $this->reconnect(true);
 
             // re-run the current (non multi) query
+            //
+            // WARNING: "$sql" already contains the parameters, so never replace them again: otherwise a "?" or ":name" in
+            //          a value is replaced, too
             if (!$sqlMultiQuery) {
-                return $this->query($sql, $sqlParams);
+                return $this->query($sql);
             }
 
             return false;
@@ -2425,7 +2430,8 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
-     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way</p>
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way, or if a value in the
+     *                                   "$where"-array is an empty array</p>
      *
      * @return false|Result
      *                      <p>false on error</p>
@@ -2777,7 +2783,8 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
-     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way</p>
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way, or if a value in the
+     *                                   "$where"-array is an empty array</p>
      *
      * @return false|int
      *                   <p>false on error</p>

@@ -4,6 +4,8 @@ Changelog
 Unreleased
 
 - security: the keys of an array value (the "+" / "-" syntax, e.g. `['page_template' => ['page_template +' => 1]]`) are never used as SQL; the keys of an array value can come from a request, so this affects every "insert()", "update()", "select()", "delete()", "Helper::copyTableRow()" and "Helper::phoneticSearch()" call that gets unchecked request values
+- security: "query()" replaces the parameters only once, if the connection is lost and the query is executed again after the reconnect; before, a "?" or ":name" in an already inserted value was replaced, too
+- security / breaking: an empty array as value in a "WHERE"-array (e.g. `['foo' => []]`, possible with JSON input) throws an "InvalidArgumentException"; before, the condition was missing in the query, so e.g. "delete()" removed too many rows ("IN", "NOT IN" and "BETWEEN" with an empty array are still a SQL error)
 - breaking: the "+" / "-" syntax only accepts the same column and one number, and only in the data of "insert()" / "update()"; everything else (another column, a text, a "WHERE"-array) throws an "InvalidArgumentException"
 - fix `['page_template' => ['page_template +' => 0]]`: it did set the column to 0
 

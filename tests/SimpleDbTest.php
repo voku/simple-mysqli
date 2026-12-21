@@ -525,10 +525,93 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
         }
     }
 
+    public function testEmptyArrayIsRejectedInWhere()
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => 'foo']);
+        $before = $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray();
+
+        foreach (['page_type', 'page_type =', 'page_type >', 'page_type LIKE', 'page_type NOT LIKE', 'page_type OR'] as $key) {
+            foreach ([['page_id' => $id, $key => []], [$key => [], 'page_id' => $id], [$key => []]] as $where) {
+                $this->assertRejected(
+                    [
+                        'select' => function () use ($where) {
+                            $this->db->select($this->tableName, $where);
+                        },
+                        'update' => function () use ($where) {
+                            $this->db->update($this->tableName, ['page_template' => '11'], $where);
+                        },
+                        'delete' => function () use ($where) {
+                            $this->db->delete($this->tableName, $where);
+                        },
+                        'copyTableRow' => function () use ($where) {
+                            Helper::copyTableRow($this->tableName, $where, [], ['page_id'], $this->db);
+                        },
+                        'phoneticSearch' => function () use ($where) {
+                            Helper::phoneticSearch('foo', 'page_type', 'page_id', 'de', $this->tableName, $where, $this->db);
+                        },
+                    ],
+                    'Invalid empty array as value in the "WHERE"-array.'
+                );
+            }
+        }
+
+        // still a SQL error, but never "no condition"
+        foreach (['page_type IN', 'page_type NOT IN', 'page_type BETWEEN'] as $key) {
+            static::assertFalse($this->db->delete($this->tableName, ['page_id' => $id, $key => []]), $key);
+        }
+
+        static::assertSame($before, $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray());
+    }
+
+    /**
+     * INFO: in a separate process, because the number of reconnects is limited per process
+     *
+     * @runInSeparateProcess
+     *
+     * @preserveGlobalState disabled
+     */
+    public function testQueryParamsAreOnlyReplacedOnceIfTheConnectionIsLost()
+    {
+        $this->setUpNonVoid();
+
+        $calls = [
+            ['INSERT INTO ' . $this->tableName . ' SET page_template = ?, page_type = ?', ['one ? two ?', '? three']],
+            ['INSERT INTO ' . $this->tableName . ' SET page_template = :foo, page_type = :bar', ['foo' => 'one :foo two :bar', 'bar' => ':foo three']],
+        ];
+        foreach ($calls as list($sql, $params)) {
+            $this->killConnection();
+            $id = $this->db->query($sql, $params);
+            static::assertGreaterThan(1, $id);
+
+            $row = $this->db->select($this->tableName, ['page_id' => $id])->fetchArray();
+            static::assertSame(\array_values($params), [$row['page_template'], $row['page_type']]);
+        }
+    }
+
+    private function killConnection()
+    {
+        $id = (int) $this->db->query('SELECT CONNECTION_ID() AS id')->fetchArray()['id'];
+
+        $link = \mysqli_connect('localhost', 'root', '', 'mysql_test', 3306);
+        \mysqli_query($link, 'KILL ' . $id);
+        for ($i = 0; $i < 100; ++$i) {
+            if (\mysqli_num_rows(\mysqli_query($link, 'SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ' . $id)) === 0) {
+                break;
+            }
+            \usleep(10000);
+        }
+        \mysqli_close($link);
+
+        static::assertFalse($this->db->ping());
+    }
+
     /**
      * @param array<string, \Closure> $calls
+     * @param string                  $expectedMessage
      */
-    private function assertRejected(array $calls)
+    private function assertRejected(array $calls, string $expectedMessage = 'Invalid array value for the column "+" / "-" syntax.')
     {
         foreach ($calls as $name => $call) {
             $message = null;
@@ -541,7 +624,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
             static::assertNotNull($message, $name . '() did not reject the value');
             // the message does not contain the (maybe user-controlled) key
-            static::assertSame('Invalid array value for the column "+" / "-" syntax.', $message, $name);
+            static::assertSame($expectedMessage, $message, $name);
         }
     }
 

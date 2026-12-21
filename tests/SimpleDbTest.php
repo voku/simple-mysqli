@@ -618,6 +618,21 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
             'empty name'                  => ['SELECT :a AS a', ['' => '1', ':' => '2', 'a' => 'x'], ['a' => 'x']],
             '"?" as name'                 => ['SELECT ? AS a', ['?' => '1', 'x'], ['a' => 'x']],
 
+            // quotes and comments: a value that would end them is an error, otherwise it is inserted
+            'name in quotes, too'         => ["SELECT :a AS a, ':a' AS b", ['a' => ', 1 AS c -- '], ['a' => ', 1 AS c -- ', 'b' => ':a']],
+            'name in double quotes, too'  => ['SELECT :a AS a, "\":a" AS b', ['a' => 'x'], ['a' => 'x', 'b' => '":a']],
+            'name in a comment, too'      => ["SELECT :a AS a /* it's * :a */, :b AS b -- :a", ['a' => '*/ x', 'b' => 'y'], ['a' => '*/ x', 'b' => 'y']],
+            'name in SQL comment, too'    => ["SELECT :a AS a /*! , :a AS b */ /*!40000 , ':a' AS c */", ['a' => 'x'], ['a' => 'x', 'b' => 'x', 'c' => ':a']],
+            'number in quotes'            => ["SELECT '%?%' AS a, ':b\\'' AS b, ? AS c", [5, 'x', 'b' => 1.5], ['a' => '%5%', 'b' => "1.5'", 'c' => 'x']],
+            'empty string in quotes'      => ["SELECT '?' AS a", [''], ['a' => "'"]],
+            'string in quotes'            => ["SELECT '?' AS a", [', 1 AS b -- '], false],
+            'string in quotes, name'      => ["SELECT 'it''s \\' :a' AS a", ['a' => ', 1 AS b -- '], false],
+            'string in double quotes'     => ['SELECT "?" AS a', ['" AS a, 1 AS b -- '], ['a' => '\'" AS a, 1 AS b -- \'']],
+            'string in a name'            => ['SELECT 1 AS `a?`', ['x` , 1 AS b -- '], false],
+            'string in a comment'         => ["SELECT /* ? */ ? AS a -- ?\n, ? AS b # ?", ['x', 'y', "z\n", 'z', "z\n"], ['a' => 'y', 'b' => 'z']],
+            'end of the comment'          => ['SELECT /* ? */ 1 AS a', ['*/ 1 AS b, /*'], false],
+            'number after "--"'           => ['SELECT CONCAT(5--?) AS a', [3], ['a' => '8']],
+
             // values
             'null, function, quote, regex' => ['SELECT :a AS a, :b AS b, ? AS c', ['a' => null, 'b' => "o'ne \\ two", '$0 \\0 ${0}'], ['a' => null, 'b' => "o'ne \\ two", 'c' => '$0 \\0 ${0}']],
             'array'                       => ['SELECT IF("y" IN (?), "yes", "no") AS a, IF("z" IN (:b), "yes", "no") AS b', [['x', 'y'], 'b' => ['x', 'y']], ['a' => 'yes', 'b' => 'no']],
@@ -646,6 +661,32 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         static::assertInstanceOf(Result::class, $result);
         static::assertSame($expected, $result->fetchArray());
+    }
+
+    public function testQueryParamsUseTheSameValueForTheSameName()
+    {
+        $this->setUpNonVoid();
+
+        $object = new class() {
+            private $counter = 0;
+
+            public function __toString()
+            {
+                return 'foo' . ++$this->counter;
+            }
+        };
+
+        $result = $this->db->query('SELECT :a AS a, :a AS b', ['a' => $object]);
+        static::assertSame(['a' => 'foo1', 'b' => 'foo1'], $result->fetchArray());
+    }
+
+    public function testStringInQuotesIsAnErrorWithTheSqlOfTheQuery()
+    {
+        $this->setUpNonVoid();
+
+        static::assertFalse($this->db->query("SELECT '?' AS a", ['foo']));
+        $errors = $this->db->getErrors();
+        static::assertStringContainsString("The placeholder \"?\" is used in quotes or in a comment, please remove the quotes.(0)  | SELECT '?' AS a", \end($errors));
     }
 
     public function objectWithQuotesProvider(): array

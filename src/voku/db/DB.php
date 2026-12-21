@@ -538,6 +538,12 @@ final class DB
      * ":name" as key: letters, numbers, "_" and non-ASCII chars. A placeholder without a parameter is not changed.
      * </p>
      *
+     * <p>
+     * <br />
+     * Do not use placeholders in quotes or comments of the SQL: only a value that can not end them (e.g. a number) is
+     * inserted there, and a ":name" that was already replaced is not changed there.
+     * </p>
+     *
      * @param string $sql    <p>The SQL string.</p>
      * @param array  $params <p>An array of values and / or key-value bindings.</p>
      *
@@ -563,27 +569,63 @@ final class DB
             }
         }
 
+        $placeholderRegEx = '\?|:([a-zA-Z0-9_\x80-\xFF]++)';
+        $position = 0;
+        $values = [];
+        $replacePlaceholder = function (array $matches, string $quote = '') use ($params, $positionalKeys, $namedKeys, &$position, &$values): string {
+            if (isset($matches[1])) {
+                $key = $namedKeys[$matches[1]] ?? null;
+            } else {
+                $key = $positionalKeys[$position++] ?? null;
+            }
+
+            if ($key === null || ($quote !== '' && isset($values[$key]))) {
+                return $matches[0];
+            }
+
+            $values[$key] = $values[$key] ?? (string) $this->secure($params[$key]);
+
+            // a value has its own quotes, so it would end the text in the SQL and the rest of the value would be SQL
+            //
+            // INFO: '"' and new lines (the end of "#" and "--" comments) are escaped in the value
+            $end = ["'" => "'", '`' => '`', '/' => '*/'][$quote] ?? null;
+            if ($end !== null && $values[$key] !== "''" && \strpos($values[$key], $end) !== false) {
+                throw new QueryException('The placeholder "' . $matches[0] . '" is used in quotes or in a comment, please remove the quotes.');
+            }
+
+            return $values[$key];
+        };
+
         // WARNING: all placeholders must be replaced at once: if the SQL is searched again after a value was inserted, a "?"
         //          or ":name" in this value is replaced, too. The keys of the parameters can also come from a request, so
         //          the SQL is searched for placeholders and not for the keys.
-        $unusedParams = $params;
-        $position = 0;
         $sqlWithValues = \preg_replace_callback(
-            '/\?|:([a-zA-Z0-9_\x80-\xFF]++)/',
-            function (array $matches) use ($params, $positionalKeys, $namedKeys, &$position, &$unusedParams): string {
-                if (isset($matches[1])) {
-                    $key = $namedKeys[$matches[1]] ?? null;
-                } else {
-                    $key = $positionalKeys[$position++] ?? null;
+            '~' . $placeholderRegEx . '
+                | \'(?:[^\'\\\\]++|\\\\.)*+\'                       # text
+                | "(?:[^"\\\\]++|\\\\.)*+"
+                | `[^`]*+`                                          # name
+                | /\*(?!M?!)(?:[^*]++|\*(?!/))*+\*/                 # comment, but not SQL as in "/*! ... */"
+                | (?:\#|--(?=[\x00-\x20]|\z))[^\n]*+
+            ~xs',
+            static function (array $matches) use ($replacePlaceholder, $placeholderRegEx): string {
+                if ($matches[0] === '?' || isset($matches[1])) {
+                    return $replacePlaceholder($matches);
                 }
 
-                if ($key === null) {
-                    return $matches[0];
+                $quote = $matches[0][0];
+                $textWithValues = \preg_replace_callback(
+                    '~' . $placeholderRegEx . '~',
+                    static function (array $matches) use ($replacePlaceholder, $quote): string {
+                        return $replacePlaceholder($matches, $quote);
+                    },
+                    $matches[0]
+                );
+
+                if ($textWithValues === null) {
+                    throw new QueryException('The parameters of the query could not be replaced.');
                 }
 
-                unset($unusedParams[$key]);
-
-                return (string) $this->secure($params[$key]);
+                return $textWithValues;
             },
             $sql
         );
@@ -592,7 +634,7 @@ final class DB
             throw new QueryException('The parameters of the query could not be replaced.');
         }
 
-        return ['sql' => $sqlWithValues, 'params' => $unusedParams];
+        return ['sql' => $sqlWithValues, 'params' => \array_diff_key($params, $values)];
     }
 
     /**
@@ -1879,7 +1921,11 @@ final class DB
             &&
             \count($params) > 0
         ) {
-            $sql = $this->_parseQueryParams($sql, $params)['sql'];
+            try {
+                $sql = $this->_parseQueryParams($sql, $params)['sql'];
+            } catch (QueryException $e) {
+                return $this->queryErrorHandling($e->getMessage(), 0, $sql);
+            }
         }
 
         // DEBUG

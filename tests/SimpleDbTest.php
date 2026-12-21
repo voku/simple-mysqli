@@ -565,29 +565,20 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
         static::assertSame($before, $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray());
     }
 
-    /**
-     * INFO: in a separate process, because the number of reconnects is limited per process
-     *
-     * @runInSeparateProcess
-     *
-     * @preserveGlobalState disabled
-     */
     public function testQueryParamsAreOnlyReplacedOnceIfTheConnectionIsLost()
     {
         $this->setUpNonVoid();
 
-        $calls = [
-            ['INSERT INTO ' . $this->tableName . ' SET page_template = ?, page_type = ?', ['one ? two ?', '? three']],
-            ['INSERT INTO ' . $this->tableName . ' SET page_template = :foo, page_type = :bar', ['foo' => 'one :foo two :bar', 'bar' => ':foo three']],
-        ];
-        foreach ($calls as list($sql, $params)) {
-            $this->killConnection();
-            $id = $this->db->query($sql, $params);
-            static::assertGreaterThan(0, $id);
+        // INFO: only one query, because "queryErrorHandling()" allows only 4 reconnects per process
+        $this->killConnection();
+        $id = $this->db->query(
+            'INSERT INTO ' . $this->tableName . ' SET page_template = ?, page_type = :foo',
+            ['one ? two :foo', 'foo' => ':foo ? three']
+        );
+        static::assertGreaterThan(0, $id);
 
-            $row = $this->db->select($this->tableName, ['page_id' => $id])->fetchArray();
-            static::assertSame(\array_values($params), [$row['page_template'], $row['page_type']]);
-        }
+        $row = $this->db->select($this->tableName, ['page_id' => $id])->fetchArray();
+        static::assertSame(['one ? two :foo', ':foo ? three'], [$row['page_template'], $row['page_type']]);
     }
 
     /**

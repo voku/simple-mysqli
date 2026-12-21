@@ -355,7 +355,9 @@ final class DB
      * Parses arrays with value pairs and generates SQL to use in queries.
      *
      * @param array  $arrayPair
-     * @param string $glue <p>This is the separator.</p>
+     * @param string $glue <p>This is the separator: "," for the "SET"-part, "AND" for the "WHERE"-part.</p>
+     *
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is invalid or used in the "WHERE"-part</p>
      *
      * @return string
      *
@@ -440,45 +442,50 @@ final class DB
                 $_glueHelper = 'AND';
             }
 
+            $_key = UTF8::str_replace_last($_glueHelper, '', (string) $_key);
+            $_key = UTF8::str_replace_last($_connector, '', $_key);
+
+            $quoteString = $this->quote_string(\trim($_key));
+
             if (\is_array($_value)) {
-                $firstKey = null;
-                $firstValue = null;
+                \reset($_value);
+                $firstKey = (string) \key($_value);
+                $firstValue = \current($_value);
+
                 foreach ($_value as $oldKey => $oldValue) {
                     $_value[$oldKey] = $this->secure($oldValue);
-
-                    if ($firstKey === null) {
-                        $firstKey = $oldKey;
-                    }
-
-                    if ($firstValue === null) {
-                        /** @var float|int|string $firstValue */
-                        $firstValue = $_value[$oldKey];
-                    }
                 }
 
                 if ($_connector === 'NOT IN' || $_connector === 'IN') {
                     $_value = '(' . \implode(',', $_value) . ')';
                 } elseif ($_connector === 'NOT BETWEEN' || $_connector === 'BETWEEN') {
                     $_value = \implode(' AND ', $_value);
-                } elseif ($firstKey && $firstValue) {
-                    if (\strpos((string) $firstKey, ' +') !== false) {
-                        $firstKey = \str_replace(' +', '', (string) $firstKey);
-                        $_value = $firstKey . ' + ' . $firstValue;
+                } elseif (\strpos($firstKey, ' +') !== false || \strpos($firstKey, ' -') !== false) {
+                    // "['page_template' => ['page_template +' => 1]]" => "`page_template` = `page_template` + 1"
+                    //
+                    // WARNING: the keys of an array value can come from a request (e.g. "name[...]=1"), so the key is only
+                    //          compared with the column and never used in the SQL. In a "WHERE" this syntax is always
+                    //          rejected, because e.g. "`token` = `token` + 0" is true for every text.
+                    $matches = [];
+                    if (
+                        $glue !== ','
+                        ||
+                        \count($_value) !== 1
+                        ||
+                        !\is_numeric($firstValue)
+                        ||
+                        \preg_match('/^(.+) ([+-])$/Ds', $firstKey, $matches) !== 1
+                        ||
+                        $this->quote_string(\trim($matches[1])) !== $quoteString
+                    ) {
+                        throw new \InvalidArgumentException('Invalid array value for the column "+" / "-" syntax.');
                     }
 
-                    if (\strpos((string) $firstKey, ' -') !== false) {
-                        $firstKey = \str_replace(' -', '', (string) $firstKey);
-                        $_value = $firstKey . ' - ' . $firstValue;
-                    }
+                    $_value = $quoteString . ' ' . $matches[2] . ' ' . $this->secure($firstValue);
                 }
             } else {
                 $_value = $this->secure($_value);
             }
-
-            $_key = UTF8::str_replace_last($_glueHelper, '', (string) $_key);
-            $_key = UTF8::str_replace_last($_connector, '', $_key);
-
-            $quoteString = $this->quote_string(\trim($_key));
 
             $_value = (array) $_value;
 
@@ -904,6 +911,7 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way</p>
      *
      * @return false|int
      *                   <p>false on error</p>
@@ -1480,6 +1488,7 @@ final class DB
      * @param string|null $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way</p>
      *
      * @return false|int|string
      *                   <p>false on error</p>
@@ -2416,6 +2425,7 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way</p>
      *
      * @return false|Result
      *                      <p>false on error</p>
@@ -2767,6 +2777,7 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way</p>
      *
      * @return false|int
      *                   <p>false on error</p>

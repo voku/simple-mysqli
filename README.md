@@ -141,11 +141,13 @@ Example: SELECT
 ```
 
 Here is a list of connectors for the "WHERE"-array:
-'NOT', 'IS', 'IS NOT', 'IN', 'NOT IN', 'BETWEEN', 'NOT BETWEEN', 'LIKE', 'NOT LIKE', '>', '<', '>=', '<=', '<>', '+', '-'
+'NOT', 'IS', 'IS NOT', 'IN', 'NOT IN', 'BETWEEN', 'NOT BETWEEN', 'LIKE', 'NOT LIKE', '>', '<', '>=', '<=', '<>'
 
 INFO: use an array as $value for "[NOT] IN" and "[NOT] BETWEEN"
 
-INFO: use + / - in the value not in the key of the $data
+INFO: use + / - in the value not in the key of the $data (only for INSERT / UPDATE, not in the "WHERE"-array): the value must be
+an array with exactly one entry, with the same column + " +" or " -" as key and a number as value. Everything else (e.g. another column)
+throws an "InvalidArgumentException".
 
 Example: UPDATE with "page_template = page_template + 1"
 ```php

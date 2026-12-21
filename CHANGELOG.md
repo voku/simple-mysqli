@@ -1,6 +1,12 @@
 Changelog
 =========
 
+Unreleased
+
+- security: the keys of an array value (the "+" / "-" syntax, e.g. `['page_template' => ['page_template +' => 1]]`) are never used as SQL; the keys of an array value can come from a request, so this affects every "insert()", "update()", "select()", "delete()", "Helper::copyTableRow()" and "Helper::phoneticSearch()" call that gets unchecked request values
+- breaking: the "+" / "-" syntax only accepts the same column and one number, and only in the data of "insert()" / "update()"; everything else (another column, a text, a "WHERE"-array) throws an "InvalidArgumentException"
+- fix `['page_template' => ['page_template +' => 0]]`: it did set the column to 0
+
 8.4.4 (2026-12-18)
 
 - fix "DB::connect()" with Doctrine: the connect error message contains the error info again (it ended in "1" and the info was printed instead)

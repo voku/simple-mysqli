@@ -390,6 +390,161 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
         static::assertSame(1, $resultSelect->num_rows);
     }
 
+    public function testIncrementAndDecrement()
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => 'increment']);
+        static::assertGreaterThan(1, $id);
+
+        $steps = [
+            [['page_template +' => 1], '11'],
+            [['page_template -' => '2'], '9'],
+            [['page_template +' => 1.5], '10.5'],
+            [['page_template -' => -0.5], '11'],
+            [['`page_template` +' => 1], '12'],
+            // before, "+ 0" did set the column to "0"
+            [['page_template +' => 0], '12'],
+            [['page_template -' => '0'], '12'],
+        ];
+        foreach ($steps as list($value, $expected)) {
+            static::assertNotFalse($this->db->update($this->tableName, ['page_template' => $value], ['page_id' => $id]));
+
+            $row = $this->db->select($this->tableName, ['page_id' => $id])->fetchArray();
+            static::assertSame($expected, $row['page_template'], \print_r($value, true));
+        }
+    }
+
+    /**
+     * The keys of an array value can come from a request ("page_type[...]=1"), so they must never be used as SQL.
+     *
+     * @return array<string, array{0: array<int|string, mixed>}>
+     */
+    public function invalidIncrementProvider(): array
+    {
+        return [
+            'sub-query'           => [['(SELECT 1) +' => 1]],
+            'more columns'        => [['1, page_template = 2 +' => 1]],
+            'comment'             => [['page_type -- ' => 1]],
+            'other column'        => [['page_template +' => 1]],
+            'other column, minus' => [['page_template -' => 1]],
+            'operator inside'     => [['page_type + page_type' => 1]],
+            'text behind'         => [['page_type + 1' => 1]],
+            'two operators'       => [['page_type + -' => 1]],
+            'new line'            => [["page_type +\n1" => 1]],
+            'back-tick'           => [['page_type` + `page_type +' => 1]],
+            'no column'           => [[' +' => 1]],
+            'more than one value' => [['page_type +' => 1, 'foo' => 2]],
+            'value: text'         => [['page_type +' => 'foo']],
+            'value: empty string' => [['page_type +' => '']],
+            'value: null'         => [['page_type +' => null]],
+            'value: array'        => [['page_type +' => [1]]],
+        ];
+    }
+
+    /**
+     * @dataProvider invalidIncrementProvider
+     *
+     * @param array $value
+     */
+    public function testInvalidIncrementIsRejected(array $value)
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => '5']);
+        $before = $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray();
+
+        $calls = [
+            'insert' => function () use ($value) {
+                $this->db->insert($this->tableName, ['page_type' => $value]);
+            },
+            'update' => function () use ($value, $id) {
+                $this->db->update($this->tableName, ['page_type' => $value], ['page_id' => $id]);
+            },
+        ];
+        $this->assertRejected($calls);
+
+        static::assertSame($before, $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray());
+    }
+
+    public function testIncrementIsRejectedInWhere()
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => 'foo']);
+        $before = $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray();
+
+        foreach (['page_type +', 'page_type -', 'page_template +', '1) OR (1 +'] as $key) {
+            // "page_type" = "page_type" + 0 would be true for every text
+            foreach ([0, '0', 1] as $operand) {
+                $where = ['page_id' => $id, 'page_type' => [$key => $operand]];
+
+                $this->assertRejected([
+                    'select' => function () use ($where) {
+                        $this->db->select($this->tableName, $where);
+                    },
+                    'update' => function () use ($where) {
+                        $this->db->update($this->tableName, ['page_template' => '11'], $where);
+                    },
+                    'delete' => function () use ($where) {
+                        $this->db->delete($this->tableName, $where);
+                    },
+                    'copyTableRow' => function () use ($where) {
+                        Helper::copyTableRow($this->tableName, $where, [], ['page_id'], $this->db);
+                    },
+                    'phoneticSearch' => function () use ($where) {
+                        Helper::phoneticSearch('foo', 'page_type', 'page_id', 'de', $this->tableName, $where, $this->db);
+                    },
+                ]);
+            }
+        }
+
+        static::assertSame($before, $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray());
+    }
+
+    public function testPlusAndMinusInArrayValuesAndKeysOfOtherConnectors()
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => 'a + b', 'page_type' => 'c - d']);
+
+        // the keys are ignored here
+        foreach (
+            [
+                ['page_template' => 'a + b'],
+                ['page_template' => ['a + b']],
+                ['page_template' => ['foo' => 'a + b']],
+                ['page_template IN' => ['a + b', 'foo']],
+                ['page_template IN' => ['foo +' => 'a + b']],
+                ['page_type NOT IN' => ['foo -' => 'bar']],
+                ['page_id BETWEEN' => ['foo +' => $id, 'bar -' => $id]],
+            ] as $where
+        ) {
+            $result = $this->db->select($this->tableName, ['page_id' => $id] + $where);
+            static::assertSame(1, $result->num_rows, \print_r($where, true));
+        }
+    }
+
+    /**
+     * @param array<string, \Closure> $calls
+     */
+    private function assertRejected(array $calls)
+    {
+        foreach ($calls as $name => $call) {
+            $message = null;
+
+            try {
+                $call();
+            } catch (\InvalidArgumentException $e) {
+                $message = $e->getMessage();
+            }
+
+            static::assertNotNull($message, $name . '() did not reject the value');
+            // the message does not contain the (maybe user-controlled) key
+            static::assertSame('Invalid array value for the column "+" / "-" syntax.', $message, $name);
+        }
+    }
+
     public function testConnector()
     {
         $this->setUpNonVoid();

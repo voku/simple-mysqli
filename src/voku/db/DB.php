@@ -2378,7 +2378,8 @@ final class DB
         $var = $this->escape($var, false, false, null);
 
         if (\is_string($var)) {
-            $var = "'" . \trim($var, "'") . "'";
+            // no trim() here: a quote at the end of the escaped string belongs to a "\'"
+            $var = "'" . $var . "'";
         }
 
         return $var;

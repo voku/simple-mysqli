@@ -657,6 +657,69 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
         static::assertSame($expected, $result->fetchArray());
     }
 
+    public function objectWithQuotesProvider(): array
+    {
+        return [
+            'quote at the end'        => ["foo'"],
+            'quote at the start'      => ["'foo"],
+            'quotes at both ends'     => ["'foo'"],
+            'only a quote'            => ["'"],
+            'only two quotes'         => ["''"],
+            'only three quotes'       => ["'''"],
+            'quotes at the end'       => ["foo''"],
+            'backslash and quote'     => ["foo\\'"],
+            'backslash at the end'    => ['foo\\'],
+            'quote and backslash'     => ["foo'\\"],
+            'double quote at the end' => ['foo"'],
+            'quote in the middle'     => ["f'oo"],
+            'without quotes'          => ['foo'],
+            'empty'                   => [''],
+        ];
+    }
+
+    /**
+     * @dataProvider objectWithQuotesProvider
+     *
+     * @param string $string
+     */
+    public function testObjectWithQuotesAsValue(string $string)
+    {
+        $this->setUpNonVoid();
+
+        $object = new class($string) {
+            private $string;
+
+            public function __construct(string $string)
+            {
+                $this->string = $string;
+            }
+
+            public function __toString()
+            {
+                return $this->string;
+            }
+        };
+
+        // the value after the object must stay a value
+        $next = ' AS b, 1 AS c -- ';
+
+        $result = $this->db->query('SELECT ? AS a, ? AS b', [$object, $next]);
+        static::assertInstanceOf(Result::class, $result);
+        static::assertSame(['a' => $string, 'b' => $next], $result->fetchArray());
+
+        $id = $this->db->insert($this->tableName, ['page_template' => $object, 'page_type' => 'bar']);
+        static::assertIsInt($id);
+
+        $result = $this->db->select($this->tableName, ['page_template' => $object, 'page_id' => $id]);
+        static::assertInstanceOf(Result::class, $result);
+        static::assertSame(1, $result->num_rows);
+        static::assertSame($string, $result->fetchArray()['page_template']);
+
+        $result = $this->db->select($this->tableName, ['page_template' => $object, 'page_type' => ' OR 1=1 -- ']);
+        static::assertInstanceOf(Result::class, $result);
+        static::assertSame(0, $result->num_rows);
+    }
+
     private function killConnection()
     {
         $id = (int) $this->db->query('SELECT CONNECTION_ID() AS id')->fetchArray()['id'];

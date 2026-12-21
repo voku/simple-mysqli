@@ -355,7 +355,10 @@ final class DB
      * Parses arrays with value pairs and generates SQL to use in queries.
      *
      * @param array  $arrayPair
-     * @param string $glue <p>This is the separator.</p>
+     * @param string $glue <p>This is the separator: "," for the "SET"-part, "AND" for the "WHERE"-part.</p>
+     *
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is invalid or used in the "WHERE"-part, or if a
+     *                                   value in the "WHERE"-part is an empty array</p>
      *
      * @return string
      *
@@ -440,45 +443,53 @@ final class DB
                 $_glueHelper = 'AND';
             }
 
+            $_key = UTF8::str_replace_last($_glueHelper, '', (string) $_key);
+            $_key = UTF8::str_replace_last($_connector, '', $_key);
+
+            $quoteString = $this->quote_string(\trim($_key));
+
             if (\is_array($_value)) {
-                $firstKey = null;
-                $firstValue = null;
+                \reset($_value);
+                $firstKey = (string) \key($_value);
+                $firstValue = \current($_value);
+
                 foreach ($_value as $oldKey => $oldValue) {
                     $_value[$oldKey] = $this->secure($oldValue);
-
-                    if ($firstKey === null) {
-                        $firstKey = $oldKey;
-                    }
-
-                    if ($firstValue === null) {
-                        /** @var float|int|string $firstValue */
-                        $firstValue = $_value[$oldKey];
-                    }
                 }
 
                 if ($_connector === 'NOT IN' || $_connector === 'IN') {
                     $_value = '(' . \implode(',', $_value) . ')';
                 } elseif ($_connector === 'NOT BETWEEN' || $_connector === 'BETWEEN') {
                     $_value = \implode(' AND ', $_value);
-                } elseif ($firstKey && $firstValue) {
-                    if (\strpos((string) $firstKey, ' +') !== false) {
-                        $firstKey = \str_replace(' +', '', (string) $firstKey);
-                        $_value = $firstKey . ' + ' . $firstValue;
+                } elseif ($glue !== ',' && $_value === []) {
+                    // an empty array has no value to compare with, so the condition would be missing in the "WHERE"
+                    throw new \InvalidArgumentException('Invalid empty array as value in the "WHERE"-array.');
+                } elseif (\strpos($firstKey, ' +') !== false || \strpos($firstKey, ' -') !== false) {
+                    // "['page_template' => ['page_template +' => 1]]" => "`page_template` = `page_template` + 1"
+                    //
+                    // WARNING: the keys of an array value can come from a request (e.g. "name[...]=1"), so the key is only
+                    //          compared with the column and never used in the SQL. In a "WHERE" this syntax is always
+                    //          rejected, because e.g. "`token` = `token` + 0" is true for every text.
+                    $matches = [];
+                    if (
+                        $glue !== ','
+                        ||
+                        \count($_value) !== 1
+                        ||
+                        !\is_numeric($firstValue)
+                        ||
+                        \preg_match('/^(.+) ([+-])$/Ds', $firstKey, $matches) !== 1
+                        ||
+                        $this->quote_string(\trim($matches[1])) !== $quoteString
+                    ) {
+                        throw new \InvalidArgumentException('Invalid array value for the column "+" / "-" syntax.');
                     }
 
-                    if (\strpos((string) $firstKey, ' -') !== false) {
-                        $firstKey = \str_replace(' -', '', (string) $firstKey);
-                        $_value = $firstKey . ' - ' . $firstValue;
-                    }
+                    $_value = $quoteString . ' ' . $matches[2] . ' ' . $this->secure($firstValue);
                 }
             } else {
                 $_value = $this->secure($_value);
             }
-
-            $_key = UTF8::str_replace_last($_glueHelper, '', (string) $_key);
-            $_key = UTF8::str_replace_last($_connector, '', $_key);
-
-            $quoteString = $this->quote_string(\trim($_key));
 
             $_value = (array) $_value;
 
@@ -519,105 +530,119 @@ final class DB
     }
 
     /**
-     * _parseQueryParams
+     * Returns the SQL by replacing the placeholders ("?" and ":name") with SQL-escaped values.
      *
-     * @param string $sql
-     * @param array  $params
+     * <p>
+     * <br />
+     * "?" uses the parameters with an integer as key (in the order of the array) and ":name" the parameter with "name" or
+     * ":name" as key: letters, numbers, "_" and non-ASCII chars. A placeholder without a parameter is not changed.
+     * </p>
+     *
+     * <p>
+     * <br />
+     * Do not use placeholders in quotes or comments of the SQL: only a value that can not end them (e.g. a number) is
+     * inserted there, and a ":name" that was already replaced is not changed there.
+     * An empty array can not be used as a value.
+     * </p>
+     *
+     * @param string $sql    <p>The SQL string.</p>
+     * @param array  $params <p>An array of values and / or key-value bindings.</p>
+     *
+     * @throws QueryException
      *
      * @return array
-     *               <p>with the keys -> 'sql', 'params'</p>
+     *               <p>with the keys -> 'sql', 'params' (the parameters that are not used in the SQL)</p>
      */
     private function _parseQueryParams(string $sql, array $params = []): array
     {
-        $offset = \strpos($sql, '?');
-
-        // is there anything to parse?
-        if (
-            $offset === false
-            ||
-            \count($params) === 0
-        ) {
-            return ['sql' => $sql, 'params' => $params];
-        }
-
+        $positionalKeys = [];
+        $namedKeys = [];
         foreach ($params as $key => $param) {
+            if (\is_int($key)) {
+                $positionalKeys[] = $key;
 
-            // use this only for not named parameters
-            if (!\is_int($key)) {
                 continue;
             }
 
-            if ($offset === false) {
-                continue;
+            $name = \strpos($key, ':') === 0 ? (string) \substr($key, 1) : $key;
+            if (!isset($namedKeys[$name])) {
+                $namedKeys[$name] = $key;
             }
-
-            /** @var float|int|string $replacement */
-            $replacement = $this->secure($param);
-
-            unset($params[$key]);
-
-            $sql = \substr_replace($sql, (string) $replacement, $offset, 1);
-            $offset = \strpos($sql, '?', $offset + \strlen((string) $replacement));
         }
 
-        return ['sql' => $sql, 'params' => $params];
-    }
-
-    /**
-     * Returns the SQL by replacing :placeholders with SQL-escaped values.
-     *
-     * @param string $sql    <p>The SQL string.</p>
-     * @param array  $params <p>An array of key-value bindings.</p>
-     *
-     * @return array
-     *               <p>with the keys -> 'sql', 'params'</p>
-     */
-    private function _parseQueryParamsByName(string $sql, array $params = []): array
-    {
-        // is there anything to parse?
-        if (
-            \strpos($sql, ':') === false
-            ||
-            \count($params) === 0
-        ) {
-            return ['sql' => $sql, 'params' => $params];
-        }
-
-        $offset = null;
-        $replacement = null;
-        foreach ($params as $name => $param) {
-
-            // use this only for named parameters
-            if (\is_int($name)) {
-                continue;
-            }
-
-            // add ":" if needed
-            if (\strpos($name, ':') !== 0) {
-                $nameTmp = ':' . $name;
+        $placeholderRegEx = '\?|:([a-zA-Z0-9_\x80-\xFF]++)';
+        // first char => regex
+        $textRegExs = [
+            "'" => '\'(?:[^\'\\\\]++|\\\\.)*+\'',
+            '"' => '"(?:[^"\\\\]++|\\\\.)*+"',
+            '`' => '`[^`]*+`', // name
+            '/' => '/\*(?!M?!)(?:[^*]++|\*(?!/))*+\*/', // comment, but not SQL as in "/*! ... */"
+            '#' => '\#[^\n]*+',
+            '-' => '--(?=[\x00-\x20]|\z)[^\n]*+',
+        ];
+        $position = 0;
+        $values = [];
+        $replacePlaceholder = function (array $matches, bool $isInText = false) use ($params, $positionalKeys, $namedKeys, &$position, &$values): string {
+            if (isset($matches[1])) {
+                $key = $namedKeys[$matches[1]] ?? null;
             } else {
-                $nameTmp = $name;
+                $key = $positionalKeys[$position++] ?? null;
             }
 
-            if ($offset === null) {
-                $offset = \strpos($sql, $nameTmp);
-            } else {
-                $offset = \strpos($sql, $nameTmp, $offset + \strlen((string) $replacement));
+            if ($key === null || ($isInText && isset($values[$key]))) {
+                return $matches[0];
             }
 
-            if ($offset === false) {
-                continue;
+            $values[$key] = $values[$key] ?? (string) $this->secure($params[$key]);
+
+            // without a value, the chars before and behind the placeholder could become e.g. the start of a comment
+            if ($values[$key] === '') {
+                throw new QueryException('The value of the placeholder "' . $matches[0] . '" is an empty array.');
             }
 
-            /** @var float|int|string $replacement */
-            $replacement = $this->secure($param);
+            return $values[$key];
+        };
 
-            unset($params[$name]);
+        // WARNING: all placeholders must be replaced at once: if the SQL is searched again after a value was inserted, a "?"
+        //          or ":name" in this value is replaced, too. The keys of the parameters can also come from a request, so
+        //          the SQL is searched for placeholders and not for the keys.
+        $sqlWithValues = \preg_replace_callback(
+            '~' . $placeholderRegEx . '|' . \implode('|', $textRegExs) . '~s',
+            static function (array $matches) use ($replacePlaceholder, $placeholderRegEx, $textRegExs): string {
+                $text = $matches[0];
+                if ($text === '?' || isset($matches[1])) {
+                    return $replacePlaceholder($matches);
+                }
 
-            $sql = \substr_replace($sql, (string) $replacement, $offset, \strlen($nameTmp));
+                $textWithValues = \preg_replace_callback(
+                    '~' . $placeholderRegEx . '~',
+                    static function (array $matches) use ($replacePlaceholder): string {
+                        return $replacePlaceholder($matches, true);
+                    },
+                    $text
+                );
+
+                // a value has its own quotes, so it can end the text and the rest of the value would be SQL
+                //
+                // INFO: "++" because "''" is an escaped quote
+                if (
+                    $textWithValues === null
+                    ||
+                    ($textWithValues !== $text && \preg_match('~^(?:' . $textRegExs[$text[0]] . ')++$~Ds', $textWithValues) !== 1)
+                ) {
+                    throw new QueryException('A value can not be used in quotes or in a comment, please remove the quotes.');
+                }
+
+                return $textWithValues;
+            },
+            $sql
+        );
+
+        if ($sqlWithValues === null) {
+            throw new QueryException('The parameters of the query could not be replaced.');
         }
 
-        return ['sql' => $sql, 'params' => $params];
+        return ['sql' => $sqlWithValues, 'params' => \array_diff_key($params, $values)];
     }
 
     /**
@@ -904,6 +929,8 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way, or if a value in the
+     *                                   "$where"-array is an empty array</p>
      *
      * @return false|int
      *                   <p>false on error</p>
@@ -1480,6 +1507,7 @@ final class DB
      * @param string|null $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way</p>
      *
      * @return false|int|string
      *                   <p>false on error</p>
@@ -1684,7 +1712,7 @@ final class DB
                         $errorCode = 1;
                     }
 
-                    return $this->queryErrorHandling($queryException->getMessage(), (int) $errorCode, $sql, false, true);
+                    return $this->queryErrorHandling($queryException->getMessage(), (int) $errorCode, $sql, true);
                 }
             }
         } elseif ($this->mysqli_link) {
@@ -1715,14 +1743,14 @@ final class DB
                 // log the error query
                 $this->debug->logQuery($sql, $query_duration, 0, true);
 
-                return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql, false, true);
+                return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql, true);
             }
         } else {
 
             // log the error query
             $this->debug->logQuery($sql, 0, 0, true);
 
-            return $this->queryErrorHandling('no database connection', 1, $sql, false, true);
+            return $this->queryErrorHandling('no database connection', 1, $sql, true);
         }
 
         // return the result only if there was a "SELECT"-query
@@ -1901,9 +1929,11 @@ final class DB
             &&
             \count($params) > 0
         ) {
-            $parseQueryParams = $this->_parseQueryParams($sql, $params);
-            $parseQueryParamsByName = $this->_parseQueryParamsByName($parseQueryParams['sql'], $parseQueryParams['params']);
-            $sql = $parseQueryParamsByName['sql'];
+            try {
+                $sql = $this->_parseQueryParams($sql, $params)['sql'];
+            } catch (QueryException $e) {
+                return $this->queryErrorHandling($e->getMessage(), 0, $sql);
+            }
         }
 
         // DEBUG
@@ -2032,11 +2062,11 @@ final class DB
                 $errorCode = 1;
             }
 
-            return $this->queryErrorHandling($queryException->getMessage(), (int) $errorCode, $sql, $params);
+            return $this->queryErrorHandling($queryException->getMessage(), (int) $errorCode, $sql);
         }
 
         if ($this->mysqli_link) {
-            return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql, $params);
+            return $this->queryErrorHandling(\mysqli_error($this->mysqli_link), \mysqli_errno($this->mysqli_link), $sql);
         }
 
         return false;
@@ -2083,7 +2113,6 @@ final class DB
                         $warningTmp->errno,
                         $query,
                         false,
-                        false,
                         false
                     );
                 }
@@ -2094,12 +2123,11 @@ final class DB
     /**
      * Error-handling for the sql-query.
      *
-     * @param string     $errorMessage
-     * @param int        $errorNumber
-     * @param string     $sql
-     * @param array|bool $sqlParams <p>false if there wasn't any parameter</p>
-     * @param bool       $sqlMultiQuery
-     * @param bool       $force_exception_after_error
+     * @param string $errorMessage
+     * @param int    $errorNumber
+     * @param string $sql <p>The executed sql query-string, so with the values of all parameters.</p>
+     * @param bool   $sqlMultiQuery
+     * @param bool   $force_exception_after_error
      *
      * @throws QueryException
      * @throws DBGoneAwayException
@@ -2110,7 +2138,6 @@ final class DB
         string $errorMessage,
         int $errorNumber,
         string $sql,
-        $sqlParams = false,
         bool $sqlMultiQuery = false,
         bool $force_exception_after_error = null
     ) {
@@ -2137,8 +2164,11 @@ final class DB
             $this->reconnect(true);
 
             // re-run the current (non multi) query
+            //
+            // WARNING: "$sql" already contains the parameters, so never replace them again: otherwise a "?" or ":name" in
+            //          a value is replaced, too
             if (!$sqlMultiQuery) {
-                return $this->query($sql, $sqlParams);
+                return $this->query($sql);
             }
 
             return false;
@@ -2402,7 +2432,8 @@ final class DB
         $var = $this->escape($var, false, false, null);
 
         if (\is_string($var)) {
-            $var = "'" . \trim($var, "'") . "'";
+            // no trim() here: a quote at the end of the escaped string belongs to a "\'"
+            $var = "'" . $var . "'";
         }
 
         return $var;
@@ -2416,6 +2447,8 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way, or if a value in the
+     *                                   "$where"-array is an empty array</p>
      *
      * @return false|Result
      *                      <p>false on error</p>
@@ -2767,6 +2800,8 @@ final class DB
      * @param string|null  $databaseName <p>Use <strong>null</strong> if you will use the current database.</p>
      *
      * @throws QueryException
+     * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is used in an invalid way, or if a value in the
+     *                                   "$where"-array is an empty array</p>
      *
      * @return false|int
      *                   <p>false on error</p>

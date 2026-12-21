@@ -1,6 +1,19 @@
 Changelog
 =========
 
+Unreleased
+
+- security: the keys of an array value (the "+" / "-" syntax, e.g. `['page_template' => ['page_template +' => 1]]`) are never used as SQL; the keys of an array value can come from a request, so this affects every "insert()", "update()", "select()", "delete()", "Helper::copyTableRow()" and "Helper::phoneticSearch()" call that gets unchecked request values
+- security: "query()" replaces all placeholders at once; before, a "?" or ":name" in an already inserted value could be replaced, too: if "?" and ":name" are used in the same query, if there are named parameters that are not used in the query, and if the connection is lost and the query is executed again after the reconnect
+- security / breaking: the name of a ":name"-placeholder can only contain letters, numbers, "_" and non-ASCII chars, and it must be the complete name (":id" does not replace the start of ":id2"); before, the name of a parameter (e.g. from JSON input) could match other parts of the SQL
+- security: an object with "__toString()" as value (e.g. in "query()", "select()" or "insert()") keeps a quote at the end of its text; before, only the escaping backslash was left, so the string stayed open in the SQL and the next value could become SQL (strings are not affected)
+- security: a value that would end the quotes or the comment around its placeholder (e.g. a string for `'?'` or `'%:name%'`) is an error and the query is not executed; before, the value could become SQL (values that can not end them, e.g. numbers, are still inserted)
+- breaking: an empty array as value of a placeholder in "query()" is an error and the query is not executed; before, the placeholder was only removed, so e.g. a comment could start or end there
+- the order of named parameters does not need to be the same as in the query anymore, and the same ":name" can be used more than once (but in quotes or comments, a name that was already replaced is not changed)
+- security / breaking: an empty array as value in a "WHERE"-array (e.g. `['foo' => []]`, possible with JSON input) throws an "InvalidArgumentException"; before, the condition was missing in the query, so e.g. "delete()" removed too many rows ("IN", "NOT IN" and "BETWEEN" with an empty array are still a SQL error)
+- breaking: the "+" / "-" syntax only accepts the same column and one number, and only in the data of "insert()" / "update()"; everything else (another column, a text, a "WHERE"-array) throws an "InvalidArgumentException"
+- fix `['page_template' => ['page_template +' => 0]]`: it did set the column to 0
+
 8.4.4 (2026-12-18)
 
 - fix "DB::connect()" with Doctrine: the connect error message contains the error info again (it ended in "1" and the info was printed instead)

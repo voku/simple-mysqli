@@ -390,6 +390,417 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
         static::assertSame(1, $resultSelect->num_rows);
     }
 
+    public function testIncrementAndDecrement()
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => 'increment']);
+        static::assertGreaterThan(0, $id);
+
+        $steps = [
+            [['page_template +' => 1], '11'],
+            [['page_template -' => '2'], '9'],
+            [['page_template +' => 1.5], '10.5'],
+            [['page_template -' => -0.5], '11'],
+            [['`page_template` +' => 1], '12'],
+            // before, "+ 0" did set the column to "0"
+            [['page_template +' => 0], '12'],
+            [['page_template -' => '0'], '12'],
+        ];
+        foreach ($steps as list($value, $expected)) {
+            static::assertNotFalse($this->db->update($this->tableName, ['page_template' => $value], ['page_id' => $id]));
+
+            $row = $this->db->select($this->tableName, ['page_id' => $id])->fetchArray();
+            static::assertSame($expected, $row['page_template'], \print_r($value, true));
+        }
+    }
+
+    /**
+     * The keys of an array value can come from a request ("page_type[...]=1"), so they must never be used as SQL.
+     *
+     * @return array<string, array{0: array<int|string, mixed>}>
+     */
+    public function invalidIncrementProvider(): array
+    {
+        return [
+            'sub-query'           => [['(SELECT 1) +' => 1]],
+            'more columns'        => [['1, page_template = 2 +' => 1]],
+            'comment'             => [['page_type -- ' => 1]],
+            'other column'        => [['page_template +' => 1]],
+            'other column, minus' => [['page_template -' => 1]],
+            'operator inside'     => [['page_type + page_type' => 1]],
+            'text behind'         => [['page_type + 1' => 1]],
+            'two operators'       => [['page_type + -' => 1]],
+            'new line'            => [["page_type +\n1" => 1]],
+            'back-tick'           => [['page_type` + `page_type +' => 1]],
+            'no column'           => [[' +' => 1]],
+            'more than one value' => [['page_type +' => 1, 'foo' => 2]],
+            'value: text'         => [['page_type +' => 'foo']],
+            'value: empty string' => [['page_type +' => '']],
+            'value: null'         => [['page_type +' => null]],
+            'value: array'        => [['page_type +' => [1]]],
+        ];
+    }
+
+    /**
+     * @dataProvider invalidIncrementProvider
+     *
+     * @param array $value
+     */
+    public function testInvalidIncrementIsRejected(array $value)
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => '5']);
+        $before = $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray();
+
+        $calls = [
+            'insert' => function () use ($value) {
+                $this->db->insert($this->tableName, ['page_type' => $value]);
+            },
+            'update' => function () use ($value, $id) {
+                $this->db->update($this->tableName, ['page_type' => $value], ['page_id' => $id]);
+            },
+        ];
+        $this->assertRejected($calls);
+
+        static::assertSame($before, $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray());
+    }
+
+    public function testIncrementIsRejectedInWhere()
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => 'foo']);
+        $before = $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray();
+
+        foreach (['page_type +', 'page_type -', 'page_template +', '1) OR (1 +'] as $key) {
+            // "page_type" = "page_type" + 0 would be true for every text
+            foreach ([0, '0', 1] as $operand) {
+                $where = ['page_id' => $id, 'page_type' => [$key => $operand]];
+
+                $this->assertRejected([
+                    'select' => function () use ($where) {
+                        $this->db->select($this->tableName, $where);
+                    },
+                    'update' => function () use ($where) {
+                        $this->db->update($this->tableName, ['page_template' => '11'], $where);
+                    },
+                    'delete' => function () use ($where) {
+                        $this->db->delete($this->tableName, $where);
+                    },
+                    'copyTableRow' => function () use ($where) {
+                        Helper::copyTableRow($this->tableName, $where, [], ['page_id'], $this->db);
+                    },
+                    'phoneticSearch' => function () use ($where) {
+                        Helper::phoneticSearch('foo', 'page_type', 'page_id', 'de', $this->tableName, $where, $this->db);
+                    },
+                ]);
+            }
+        }
+
+        static::assertSame($before, $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray());
+    }
+
+    public function testPlusAndMinusInArrayValuesAndKeysOfOtherConnectors()
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => 'a + b', 'page_type' => 'c - d']);
+
+        // the keys are ignored here
+        foreach (
+            [
+                ['page_template' => 'a + b'],
+                ['page_template' => ['a + b']],
+                ['page_template' => ['foo' => 'a + b']],
+                ['page_template IN' => ['a + b', 'foo']],
+                ['page_template IN' => ['foo +' => 'a + b']],
+                ['page_type NOT IN' => ['foo -' => 'bar']],
+                ['page_id BETWEEN' => ['foo +' => $id, 'bar -' => $id]],
+            ] as $where
+        ) {
+            $result = $this->db->select($this->tableName, ['page_id' => $id] + $where);
+            static::assertSame(1, $result->num_rows, \print_r($where, true));
+        }
+    }
+
+    public function testEmptyArrayIsRejectedInWhere()
+    {
+        $this->setUpNonVoid();
+
+        $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => 'foo']);
+        $before = $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray();
+
+        foreach (['page_type', 'page_type =', 'page_type >', 'page_type LIKE', 'page_type NOT LIKE', 'page_type OR'] as $key) {
+            foreach ([['page_id' => $id, $key => []], [$key => [], 'page_id' => $id], [$key => []]] as $where) {
+                $this->assertRejected(
+                    [
+                        'select' => function () use ($where) {
+                            $this->db->select($this->tableName, $where);
+                        },
+                        'update' => function () use ($where) {
+                            $this->db->update($this->tableName, ['page_template' => '11'], $where);
+                        },
+                        'delete' => function () use ($where) {
+                            $this->db->delete($this->tableName, $where);
+                        },
+                        'copyTableRow' => function () use ($where) {
+                            Helper::copyTableRow($this->tableName, $where, [], ['page_id'], $this->db);
+                        },
+                        'phoneticSearch' => function () use ($where) {
+                            Helper::phoneticSearch('foo', 'page_type', 'page_id', 'de', $this->tableName, $where, $this->db);
+                        },
+                    ],
+                    'Invalid empty array as value in the "WHERE"-array.'
+                );
+            }
+        }
+
+        // still a SQL error, but never "no condition"
+        foreach (['page_type IN', 'page_type NOT IN', 'page_type BETWEEN'] as $key) {
+            static::assertFalse($this->db->delete($this->tableName, ['page_id' => $id, $key => []]), $key);
+        }
+
+        static::assertSame($before, $this->db->query('SELECT * FROM ' . $this->tableName . ' ORDER BY page_id')->fetchAllArray());
+    }
+
+    public function testQueryParamsAreOnlyReplacedOnceIfTheConnectionIsLost()
+    {
+        $this->setUpNonVoid();
+
+        // INFO: only one query, because "queryErrorHandling()" allows only 4 reconnects per process
+        $this->killConnection();
+        $id = $this->db->query(
+            'INSERT INTO ' . $this->tableName . ' SET page_template = ?, page_type = :foo',
+            ['one ? two :foo', 'foo' => ':foo ? three']
+        );
+        static::assertGreaterThan(0, $id);
+
+        $row = $this->db->select($this->tableName, ['page_id' => $id])->fetchArray();
+        static::assertSame(['one ? two :foo', ':foo ? three'], [$row['page_template'], $row['page_type']]);
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: array<int|string, mixed>, 2: array<string, string|null>|false}>
+     */
+    public function queryParamsProvider(): array
+    {
+        return [
+            // a value is never searched for the next placeholder
+            'mixed, name in the value'    => ['SELECT ? AS a, :b AS b', ['x :b', 'b' => 'y'], ['a' => 'x :b', 'b' => 'y']],
+            'mixed, "?" in the value'     => ['SELECT :a AS a, ? AS b', ['a' => 'x ?', 'y ? :a'], ['a' => 'x ?', 'b' => 'y ? :a']],
+            '"?" in the values'           => ['SELECT ? AS a, ? AS b', ['x ? ?', '? y'], ['a' => 'x ? ?', 'b' => '? y']],
+            'names in the values'         => ['SELECT :a AS a, :b AS b', ['a' => 'x :a :b', 'b' => ':a :b'], ['a' => 'x :a :b', 'b' => ':a :b']],
+            'unused name'                 => ['SELECT :a AS a, :b AS b', ['a' => 'x :b', 'foo' => '1', 'b' => 'y'], ['a' => 'x :b', 'b' => 'y']],
+            'unused name at the start'    => ['SELECT :a AS a, :b AS b', ['foo' => '1', 'a' => 'x :b', 'b' => 'y'], ['a' => 'x :b', 'b' => 'y']],
+            'unused name in the value'    => ['SELECT :a AS a, :b AS b', ['a' => 'x :foo', 'foo' => ':b', 'b' => 'y'], ['a' => 'x :foo', 'b' => 'y']],
+
+            // only the name counts, not the order or the number of the parameters
+            'other order'                 => ['SELECT :a AS a, :b AS b', ['b' => 'y :a', 'a' => 'x :b'], ['a' => 'x :b', 'b' => 'y :a']],
+            'same name twice'             => ['SELECT :a AS a, :a AS b', ['a' => 'x :a'], ['a' => 'x :a', 'b' => 'x :a']],
+            'more values than "?"'        => ['SELECT ? AS a', ['x', 'y ?'], ['a' => 'x']],
+            'less values than "?"'        => ['SELECT ? AS a, ? AS b', ['x'], false],
+            'missing name'                => ['SELECT :a AS a, :b AS b', ['a' => 'x'], false],
+
+            // names
+            'with ":"'                    => ['SELECT :a AS a, :b AS b', [':a' => 'x', 'b' => 'y'], ['a' => 'x', 'b' => 'y']],
+            'with and without ":"'        => ['SELECT :a AS a', ['a' => 'x', ':a' => 'y'], ['a' => 'x']],
+            'number'                      => ['SELECT :1 AS a, :2 AS b', [':1' => 'x', ':2' => 'y'], ['a' => 'x', 'b' => 'y']],
+            'non-ASCII'                   => ['SELECT :größe AS a', ['größe' => 'x', 'gr' => 'y'], ['a' => 'x']],
+            'start of another name'       => ['SELECT :id2 AS a, :id AS b', ['id' => 'x', 'id2' => 'y'], ['a' => 'y', 'b' => 'x']],
+            'only the start of a name'    => ['SELECT :id2 AS a', ['id' => 'x'], false],
+            'without spaces'              => ['SELECT(:a)AS a,:b`b`', ['a' => 'x', 'b' => 'y'], ['a' => 'x', 'b' => 'y']],
+
+            // the keys can come from a request, so they must not match other parts of the SQL
+            'SQL as name'                 => ['SELECT :a AS a, :b AS b', ['a AS a, ' => '1', 'a' => 'x', 'b' => 'y'], ['a' => 'x', 'b' => 'y']],
+            'SQL and name as name'        => ['SELECT :a AS a, :b AS b', [':a AS a, :b' => '1', 'a' => 'x', 'b' => 'y'], ['a' => 'x', 'b' => 'y']],
+            'empty name'                  => ['SELECT :a AS a', ['' => '1', ':' => '2', 'a' => 'x'], ['a' => 'x']],
+            '"?" as name'                 => ['SELECT ? AS a', ['?' => '1', 'x'], ['a' => 'x']],
+
+            // quotes and comments: a value that would end them is an error, otherwise it is inserted
+            'name in quotes, too'         => ["SELECT :a AS a, ':a' AS b", ['a' => ', 1 AS c -- '], ['a' => ', 1 AS c -- ', 'b' => ':a']],
+            'name in double quotes, too'  => ['SELECT :a AS a, "\":a" AS b', ['a' => 'x'], ['a' => 'x', 'b' => '":a']],
+            'name in a comment, too'      => ["SELECT :a AS a /* it's * :a */, :b AS b -- :a", ['a' => '*/ x', 'b' => 'y'], ['a' => '*/ x', 'b' => 'y']],
+            'name in SQL comment, too'    => ["SELECT :a AS a /*! , :a AS b */ /*!40000 , ':a' AS c */", ['a' => 'x'], ['a' => 'x', 'b' => 'x', 'c' => ':a']],
+            'number in quotes'            => ["SELECT '%?%' AS a, ':b\\'' AS b, ? AS c", [5, 'x', 'b' => 1.5], ['a' => '%5%', 'b' => "1.5'", 'c' => 'x']],
+            'empty string in quotes'      => ["SELECT '?' AS a", [''], ['a' => "'"]],
+            'string in quotes'            => ["SELECT '?' AS a", [', 1 AS b -- '], false],
+            'string in quotes, name'      => ["SELECT 'it''s \\' :a' AS a", ['a' => ', 1 AS b -- '], false],
+            'string in double quotes'     => ['SELECT "?" AS a', ['" AS a, 1 AS b -- '], ['a' => '\'" AS a, 1 AS b -- \'']],
+            'string in a name'            => ['SELECT 1 AS `a?`', ['x` , 1 AS b -- '], false],
+            'string in a comment'         => ["SELECT /* ? */ ? AS a -- ?\n, ? AS b # ?", ['x', 'y', "z\n", 'z', "z\n"], ['a' => 'y', 'b' => 'z']],
+            'end of the comment'          => ['SELECT /* ? */ 1 AS a', ['*/ 1 AS b, /*'], false],
+            'end of the text, backslash'  => ["SELECT '\\:a' AS a, :b AS b", ['a' => '', 'b' => ', 1 AS c -- '], false],
+            'number after "--"'           => ['SELECT CONCAT(5--?) AS a', [3], ['a' => '8']],
+
+            // an empty array has no value, so e.g. a comment could start or end there
+            'empty array'                 => ['SELECT 1 AS a WHERE 1 IN (?)', [[]], false],
+            'empty array, nested'         => ['SELECT 1 AS a WHERE 1 IN (:a)', ['a' => [[]]], false],
+            'empty array, start comment'  => ['SELECT 6/:a*2 AS a, :b AS b', ['a' => [], 'b' => '*/ 1 AS b -- '], false],
+            'empty array, end comment'    => ['SELECT 1 AS a /* *:a/ , 1 AS b -- */', ['a' => []], false],
+            'empty array, SQL comment'    => ['SELECT 1 AS a /*:a! , 1 AS b */', ['a' => []], false],
+            'empty array, line comment'   => ["SELECT 3 -:a- 1\n AS a", ['a' => []], false],
+            'empty array, end of quotes'  => ["SELECT '\\:a' AS a, :b AS b", ['a' => [], 'b' => ', 1 AS c -- '], false],
+            'empty array, not used'       => ['SELECT :a AS a', ['a' => 'x', 'b' => []], ['a' => 'x']],
+
+            // values
+            'null, function, quote, regex' => ['SELECT :a AS a, :b AS b, ? AS c', ['a' => null, 'b' => "o'ne \\ two", '$0 \\0 ${0}'], ['a' => null, 'b' => "o'ne \\ two", 'c' => '$0 \\0 ${0}']],
+            'array'                       => ['SELECT IF("y" IN (?), "yes", "no") AS a, IF("z" IN (:b), "yes", "no") AS b', [['x', 'y'], 'b' => ['x', 'y']], ['a' => 'yes', 'b' => 'no']],
+        ];
+    }
+
+    /**
+     * @dataProvider queryParamsProvider
+     *
+     * @param string      $sql
+     * @param array       $params
+     * @param array|false $expected
+     */
+    public function testQueryParams(string $sql, array $params, $expected)
+    {
+        $this->setUpNonVoid();
+        $this->db->set_convert_null_to_empty_string(false);
+
+        $result = $this->db->query($sql, $params);
+
+        if ($expected === false) {
+            static::assertFalse($result);
+
+            return;
+        }
+
+        static::assertInstanceOf(Result::class, $result);
+        static::assertSame($expected, $result->fetchArray());
+    }
+
+    public function testQueryParamsUseTheSameValueForTheSameName()
+    {
+        $this->setUpNonVoid();
+
+        $object = new class() {
+            private $counter = 0;
+
+            public function __toString()
+            {
+                return 'foo' . ++$this->counter;
+            }
+        };
+
+        $result = $this->db->query('SELECT :a AS a, :a AS b', ['a' => $object]);
+        static::assertSame(['a' => 'foo1', 'b' => 'foo1'], $result->fetchArray());
+    }
+
+    public function testStringInQuotesIsAnErrorWithTheSqlOfTheQuery()
+    {
+        $this->setUpNonVoid();
+
+        static::assertFalse($this->db->query("SELECT '?' AS a", ['foo']));
+        $errors = $this->db->getErrors();
+        static::assertStringContainsString("A value can not be used in quotes or in a comment, please remove the quotes.(0)  | SELECT '?' AS a", \end($errors));
+    }
+
+    public function objectWithQuotesProvider(): array
+    {
+        return [
+            'quote at the end'        => ["foo'"],
+            'quote at the start'      => ["'foo"],
+            'quotes at both ends'     => ["'foo'"],
+            'only a quote'            => ["'"],
+            'only two quotes'         => ["''"],
+            'only three quotes'       => ["'''"],
+            'quotes at the end'       => ["foo''"],
+            'backslash and quote'     => ["foo\\'"],
+            'backslash at the end'    => ['foo\\'],
+            'quote and backslash'     => ["foo'\\"],
+            'double quote at the end' => ['foo"'],
+            'quote in the middle'     => ["f'oo"],
+            'without quotes'          => ['foo'],
+            'empty'                   => [''],
+        ];
+    }
+
+    /**
+     * @dataProvider objectWithQuotesProvider
+     *
+     * @param string $string
+     */
+    public function testObjectWithQuotesAsValue(string $string)
+    {
+        $this->setUpNonVoid();
+
+        $object = new class($string) {
+            private $string;
+
+            public function __construct(string $string)
+            {
+                $this->string = $string;
+            }
+
+            public function __toString()
+            {
+                return $this->string;
+            }
+        };
+
+        // the value after the object must stay a value
+        $next = ' AS b, 1 AS c -- ';
+
+        $result = $this->db->query('SELECT ? AS a, ? AS b', [$object, $next]);
+        static::assertInstanceOf(Result::class, $result);
+        static::assertSame(['a' => $string, 'b' => $next], $result->fetchArray());
+
+        $id = $this->db->insert($this->tableName, ['page_template' => $object, 'page_type' => 'bar']);
+        static::assertIsInt($id);
+
+        $result = $this->db->select($this->tableName, ['page_template' => $object, 'page_id' => $id]);
+        static::assertInstanceOf(Result::class, $result);
+        static::assertSame(1, $result->num_rows);
+        static::assertSame($string, $result->fetchArray()['page_template']);
+
+        $result = $this->db->select($this->tableName, ['page_template' => $object, 'page_type' => ' OR 1=1 -- ']);
+        static::assertInstanceOf(Result::class, $result);
+        static::assertSame(0, $result->num_rows);
+    }
+
+    private function killConnection()
+    {
+        $id = (int) $this->db->query('SELECT CONNECTION_ID() AS id')->fetchArray()['id'];
+
+        $link = \mysqli_connect('localhost', 'root', '', 'mysql_test', 3306);
+        \mysqli_query($link, 'KILL ' . $id);
+        for ($i = 0; $i < 100; ++$i) {
+            if (\mysqli_num_rows(\mysqli_query($link, 'SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ' . $id)) === 0) {
+                break;
+            }
+            \usleep(10000);
+        }
+        \mysqli_close($link);
+
+        static::assertFalse($this->db->ping());
+    }
+
+    /**
+     * @param array<string, \Closure> $calls
+     * @param string                  $expectedMessage
+     */
+    private function assertRejected(array $calls, string $expectedMessage = 'Invalid array value for the column "+" / "-" syntax.')
+    {
+        foreach ($calls as $name => $call) {
+            $message = null;
+
+            try {
+                $call();
+            } catch (\InvalidArgumentException $e) {
+                $message = $e->getMessage();
+            }
+
+            static::assertNotNull($message, $name . '() did not reject the value');
+            // the message does not contain the (maybe user-controlled) key
+            static::assertSame($expectedMessage, $message, $name);
+        }
+    }
+
     public function testConnector()
     {
         $this->setUpNonVoid();
@@ -1136,7 +1547,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = :id',
                 ['id' => 1],
@@ -1153,7 +1564,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id=:id',
                 ['id' => 1],
@@ -1170,7 +1581,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = ' . "\n" . '  :id;',
                 ['id' => 1],
@@ -1187,7 +1598,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = ' . "\n" . '  :id;',
                 ['id' => 1, 'foo' => 'bar'],

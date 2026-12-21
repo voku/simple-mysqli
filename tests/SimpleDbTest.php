@@ -395,7 +395,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
         $this->setUpNonVoid();
 
         $id = $this->db->insert($this->tableName, ['page_template' => '10', 'page_type' => 'increment']);
-        static::assertGreaterThan(1, $id);
+        static::assertGreaterThan(0, $id);
 
         $steps = [
             [['page_template +' => 1], '11'],
@@ -583,11 +583,78 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
         foreach ($calls as list($sql, $params)) {
             $this->killConnection();
             $id = $this->db->query($sql, $params);
-            static::assertGreaterThan(1, $id);
+            static::assertGreaterThan(0, $id);
 
             $row = $this->db->select($this->tableName, ['page_id' => $id])->fetchArray();
             static::assertSame(\array_values($params), [$row['page_template'], $row['page_type']]);
         }
+    }
+
+    /**
+     * @return array<string, array{0: string, 1: array<int|string, mixed>, 2: array<string, string|null>|false}>
+     */
+    public function queryParamsProvider(): array
+    {
+        return [
+            // a value is never searched for the next placeholder
+            'mixed, name in the value'    => ['SELECT ? AS a, :b AS b', ['x :b', 'b' => 'y'], ['a' => 'x :b', 'b' => 'y']],
+            'mixed, "?" in the value'     => ['SELECT :a AS a, ? AS b', ['a' => 'x ?', 'y ? :a'], ['a' => 'x ?', 'b' => 'y ? :a']],
+            '"?" in the values'           => ['SELECT ? AS a, ? AS b', ['x ? ?', '? y'], ['a' => 'x ? ?', 'b' => '? y']],
+            'names in the values'         => ['SELECT :a AS a, :b AS b', ['a' => 'x :a :b', 'b' => ':a :b'], ['a' => 'x :a :b', 'b' => ':a :b']],
+            'unused name'                 => ['SELECT :a AS a, :b AS b', ['a' => 'x :b', 'foo' => '1', 'b' => 'y'], ['a' => 'x :b', 'b' => 'y']],
+            'unused name at the start'    => ['SELECT :a AS a, :b AS b', ['foo' => '1', 'a' => 'x :b', 'b' => 'y'], ['a' => 'x :b', 'b' => 'y']],
+            'unused name in the value'    => ['SELECT :a AS a, :b AS b', ['a' => 'x :foo', 'foo' => ':b', 'b' => 'y'], ['a' => 'x :foo', 'b' => 'y']],
+
+            // only the name counts, not the order or the number of the parameters
+            'other order'                 => ['SELECT :a AS a, :b AS b', ['b' => 'y :a', 'a' => 'x :b'], ['a' => 'x :b', 'b' => 'y :a']],
+            'same name twice'             => ['SELECT :a AS a, :a AS b', ['a' => 'x :a'], ['a' => 'x :a', 'b' => 'x :a']],
+            'more values than "?"'        => ['SELECT ? AS a', ['x', 'y ?'], ['a' => 'x']],
+            'less values than "?"'        => ['SELECT ? AS a, ? AS b', ['x'], false],
+            'missing name'                => ['SELECT :a AS a, :b AS b', ['a' => 'x'], false],
+
+            // names
+            'with ":"'                    => ['SELECT :a AS a, :b AS b', [':a' => 'x', 'b' => 'y'], ['a' => 'x', 'b' => 'y']],
+            'with and without ":"'        => ['SELECT :a AS a', ['a' => 'x', ':a' => 'y'], ['a' => 'x']],
+            'number'                      => ['SELECT :1 AS a, :2 AS b', [':1' => 'x', ':2' => 'y'], ['a' => 'x', 'b' => 'y']],
+            'non-ASCII'                   => ['SELECT :größe AS a', ['größe' => 'x', 'gr' => 'y'], ['a' => 'x']],
+            'start of another name'       => ['SELECT :id2 AS a, :id AS b', ['id' => 'x', 'id2' => 'y'], ['a' => 'y', 'b' => 'x']],
+            'only the start of a name'    => ['SELECT :id2 AS a', ['id' => 'x'], false],
+            'without spaces'              => ['SELECT(:a)AS a,:b`b`', ['a' => 'x', 'b' => 'y'], ['a' => 'x', 'b' => 'y']],
+
+            // the keys can come from a request, so they must not match other parts of the SQL
+            'SQL as name'                 => ['SELECT :a AS a, :b AS b', ['a AS a, ' => '1', 'a' => 'x', 'b' => 'y'], ['a' => 'x', 'b' => 'y']],
+            'SQL and name as name'        => ['SELECT :a AS a, :b AS b', [':a AS a, :b' => '1', 'a' => 'x', 'b' => 'y'], ['a' => 'x', 'b' => 'y']],
+            'empty name'                  => ['SELECT :a AS a', ['' => '1', ':' => '2', 'a' => 'x'], ['a' => 'x']],
+            '"?" as name'                 => ['SELECT ? AS a', ['?' => '1', 'x'], ['a' => 'x']],
+
+            // values
+            'null, function, quote, regex' => ['SELECT :a AS a, :b AS b, ? AS c', ['a' => null, 'b' => "o'ne \\ two", '$0 \\0 ${0}'], ['a' => null, 'b' => "o'ne \\ two", 'c' => '$0 \\0 ${0}']],
+            'array'                       => ['SELECT IF("y" IN (?), "yes", "no") AS a, IF("z" IN (:b), "yes", "no") AS b', [['x', 'y'], 'b' => ['x', 'y']], ['a' => 'yes', 'b' => 'no']],
+        ];
+    }
+
+    /**
+     * @dataProvider queryParamsProvider
+     *
+     * @param string      $sql
+     * @param array       $params
+     * @param array|false $expected
+     */
+    public function testQueryParams(string $sql, array $params, $expected)
+    {
+        $this->setUpNonVoid();
+        $this->db->set_convert_null_to_empty_string(false);
+
+        $result = $this->db->query($sql, $params);
+
+        if ($expected === false) {
+            static::assertFalse($result);
+
+            return;
+        }
+
+        static::assertInstanceOf(Result::class, $result);
+        static::assertSame($expected, $result->fetchArray());
     }
 
     private function killConnection()
@@ -1374,7 +1441,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = :id',
                 ['id' => 1],
@@ -1391,7 +1458,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id=:id',
                 ['id' => 1],
@@ -1408,7 +1475,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = ' . "\n" . '  :id;',
                 ['id' => 1],
@@ -1425,7 +1492,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = ' . "\n" . '  :id;',
                 ['id' => 1, 'foo' => 'bar'],

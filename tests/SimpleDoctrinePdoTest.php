@@ -960,7 +960,7 @@ final class SimpleDoctrinePdoTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = :id',
                 ['id' => 1],
@@ -979,7 +979,7 @@ final class SimpleDoctrinePdoTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id=:id',
                 ['id' => 1],
@@ -996,7 +996,7 @@ final class SimpleDoctrinePdoTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = ' . "\n" . '  :id;',
                 ['id' => 1],
@@ -1013,7 +1013,7 @@ final class SimpleDoctrinePdoTest extends \PHPUnit\Framework\TestCase
 
         $result = $this->invokeMethod(
             $this->db,
-            '_parseQueryParamsByName',
+            '_parseQueryParams',
             [
                 'SELECT * FROM post WHERE id = ' . "\n" . '  :id;',
                 ['id' => 1, 'foo' => 'bar'],

@@ -530,105 +530,69 @@ final class DB
     }
 
     /**
-     * _parseQueryParams
+     * Returns the SQL by replacing the placeholders ("?" and ":name") with SQL-escaped values.
      *
-     * @param string $sql
-     * @param array  $params
+     * <p>
+     * <br />
+     * "?" uses the parameters with an integer as key (in the order of the array) and ":name" the parameter with "name" or
+     * ":name" as key: letters, numbers, "_" and non-ASCII chars. A placeholder without a parameter is not changed.
+     * </p>
+     *
+     * @param string $sql    <p>The SQL string.</p>
+     * @param array  $params <p>An array of values and / or key-value bindings.</p>
+     *
+     * @throws QueryException
      *
      * @return array
-     *               <p>with the keys -> 'sql', 'params'</p>
+     *               <p>with the keys -> 'sql', 'params' (the parameters that are not used in the SQL)</p>
      */
     private function _parseQueryParams(string $sql, array $params = []): array
     {
-        $offset = \strpos($sql, '?');
-
-        // is there anything to parse?
-        if (
-            $offset === false
-            ||
-            \count($params) === 0
-        ) {
-            return ['sql' => $sql, 'params' => $params];
-        }
-
+        $positionalKeys = [];
+        $namedKeys = [];
         foreach ($params as $key => $param) {
+            if (\is_int($key)) {
+                $positionalKeys[] = $key;
 
-            // use this only for not named parameters
-            if (!\is_int($key)) {
                 continue;
             }
 
-            if ($offset === false) {
-                continue;
+            $name = \strpos($key, ':') === 0 ? (string) \substr($key, 1) : $key;
+            if (!isset($namedKeys[$name])) {
+                $namedKeys[$name] = $key;
             }
-
-            /** @var float|int|string $replacement */
-            $replacement = $this->secure($param);
-
-            unset($params[$key]);
-
-            $sql = \substr_replace($sql, (string) $replacement, $offset, 1);
-            $offset = \strpos($sql, '?', $offset + \strlen((string) $replacement));
         }
 
-        return ['sql' => $sql, 'params' => $params];
-    }
+        // WARNING: all placeholders must be replaced at once: if the SQL is searched again after a value was inserted, a "?"
+        //          or ":name" in this value is replaced, too. The keys of the parameters can also come from a request, so
+        //          the SQL is searched for placeholders and not for the keys.
+        $unusedParams = $params;
+        $position = 0;
+        $sqlWithValues = \preg_replace_callback(
+            '/\?|:([a-zA-Z0-9_\x80-\xFF]++)/',
+            function (array $matches) use ($params, $positionalKeys, $namedKeys, &$position, &$unusedParams): string {
+                if (isset($matches[1])) {
+                    $key = $namedKeys[$matches[1]] ?? null;
+                } else {
+                    $key = $positionalKeys[$position++] ?? null;
+                }
 
-    /**
-     * Returns the SQL by replacing :placeholders with SQL-escaped values.
-     *
-     * @param string $sql    <p>The SQL string.</p>
-     * @param array  $params <p>An array of key-value bindings.</p>
-     *
-     * @return array
-     *               <p>with the keys -> 'sql', 'params'</p>
-     */
-    private function _parseQueryParamsByName(string $sql, array $params = []): array
-    {
-        // is there anything to parse?
-        if (
-            \strpos($sql, ':') === false
-            ||
-            \count($params) === 0
-        ) {
-            return ['sql' => $sql, 'params' => $params];
+                if ($key === null) {
+                    return $matches[0];
+                }
+
+                unset($unusedParams[$key]);
+
+                return (string) $this->secure($params[$key]);
+            },
+            $sql
+        );
+
+        if ($sqlWithValues === null) {
+            throw new QueryException('The parameters of the query could not be replaced.');
         }
 
-        $offset = null;
-        $replacement = null;
-        foreach ($params as $name => $param) {
-
-            // use this only for named parameters
-            if (\is_int($name)) {
-                continue;
-            }
-
-            // add ":" if needed
-            if (\strpos($name, ':') !== 0) {
-                $nameTmp = ':' . $name;
-            } else {
-                $nameTmp = $name;
-            }
-
-            if ($offset === null) {
-                $offset = \strpos($sql, $nameTmp);
-            } else {
-                $offset = \strpos($sql, $nameTmp, $offset + \strlen((string) $replacement));
-            }
-
-            if ($offset === false) {
-                continue;
-            }
-
-            /** @var float|int|string $replacement */
-            $replacement = $this->secure($param);
-
-            unset($params[$name]);
-
-            $sql = \substr_replace($sql, (string) $replacement, $offset, \strlen($nameTmp));
-        }
-
-        return ['sql' => $sql, 'params' => $params];
+        return ['sql' => $sqlWithValues, 'params' => $unusedParams];
     }
 
     /**
@@ -1915,9 +1879,7 @@ final class DB
             &&
             \count($params) > 0
         ) {
-            $parseQueryParams = $this->_parseQueryParams($sql, $params);
-            $parseQueryParamsByName = $this->_parseQueryParamsByName($parseQueryParams['sql'], $parseQueryParams['params']);
-            $sql = $parseQueryParamsByName['sql'];
+            $sql = $this->_parseQueryParams($sql, $params)['sql'];
         }
 
         // DEBUG

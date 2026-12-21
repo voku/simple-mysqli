@@ -631,7 +631,18 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
             'string in a name'            => ['SELECT 1 AS `a?`', ['x` , 1 AS b -- '], false],
             'string in a comment'         => ["SELECT /* ? */ ? AS a -- ?\n, ? AS b # ?", ['x', 'y', "z\n", 'z', "z\n"], ['a' => 'y', 'b' => 'z']],
             'end of the comment'          => ['SELECT /* ? */ 1 AS a', ['*/ 1 AS b, /*'], false],
+            'end of the text, backslash'  => ["SELECT '\\:a' AS a, :b AS b", ['a' => '', 'b' => ', 1 AS c -- '], false],
             'number after "--"'           => ['SELECT CONCAT(5--?) AS a', [3], ['a' => '8']],
+
+            // an empty array has no value, so e.g. a comment could start or end there
+            'empty array'                 => ['SELECT 1 AS a WHERE 1 IN (?)', [[]], false],
+            'empty array, nested'         => ['SELECT 1 AS a WHERE 1 IN (:a)', ['a' => [[]]], false],
+            'empty array, start comment'  => ['SELECT 6/:a*2 AS a, :b AS b', ['a' => [], 'b' => '*/ 1 AS b -- '], false],
+            'empty array, end comment'    => ['SELECT 1 AS a /* *:a/ , 1 AS b -- */', ['a' => []], false],
+            'empty array, SQL comment'    => ['SELECT 1 AS a /*:a! , 1 AS b */', ['a' => []], false],
+            'empty array, line comment'   => ["SELECT 3 -:a- 1\n AS a", ['a' => []], false],
+            'empty array, end of quotes'  => ["SELECT '\\:a' AS a, :b AS b", ['a' => [], 'b' => ', 1 AS c -- '], false],
+            'empty array, not used'       => ['SELECT :a AS a', ['a' => 'x', 'b' => []], ['a' => 'x']],
 
             // values
             'null, function, quote, regex' => ['SELECT :a AS a, :b AS b, ? AS c', ['a' => null, 'b' => "o'ne \\ two", '$0 \\0 ${0}'], ['a' => null, 'b' => "o'ne \\ two", 'c' => '$0 \\0 ${0}']],
@@ -686,7 +697,7 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         static::assertFalse($this->db->query("SELECT '?' AS a", ['foo']));
         $errors = $this->db->getErrors();
-        static::assertStringContainsString("The placeholder \"?\" is used in quotes or in a comment, please remove the quotes.(0)  | SELECT '?' AS a", \end($errors));
+        static::assertStringContainsString("A value can not be used in quotes or in a comment, please remove the quotes.(0)  | SELECT '?' AS a", \end($errors));
     }
 
     public function objectWithQuotesProvider(): array

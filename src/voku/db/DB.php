@@ -1238,7 +1238,7 @@ final class DB
     /**
      * Get all table-names via "SHOW TABLES".
      *
-     * @return \Arrayy\Arrayy<\Arrayy\Arrayy<string, scalar>>
+     * @return \Arrayy\Arrayy<int, \Arrayy\Arrayy<string, scalar>>
      */
     public function getAllTables(): \Arrayy\Arrayy
     {

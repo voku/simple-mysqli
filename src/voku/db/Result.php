@@ -523,7 +523,7 @@ final class Result implements \Countable, \SeekableIterator, \ArrayAccess
     /**
      * Fetch all results as "Arrayy"-object.
      *
-     * @return \Arrayy\Arrayy<\Arrayy\Arrayy<string, scalar>>
+     * @return \Arrayy\Arrayy<int, \Arrayy\Arrayy<string, scalar>>
      */
     public function fetchAllArrayyYield(): \Arrayy\Arrayy
     {
@@ -732,6 +732,7 @@ final class Result implements \Countable, \SeekableIterator, \ArrayAccess
                 &&
                 $_row->offsetExists($value)
             ) {
+                /** @var int|string $_key */
                 $_key = $_row[$key];
                 $_value = $_row[$value];
                 $arrayPair[$_key] = $_value;

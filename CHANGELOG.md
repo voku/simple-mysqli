@@ -4,7 +4,7 @@ Changelog
 8.5.0 (2026-12-22)
 
 This release fixes several security issues, please update. Some of the fixes change the behavior ("breaking" below).
-They are in a minor version, so that you get them with a normal update.
+They are in a minor version, so that you get them with a normal update. PHP >= 8.0 is needed, with PHP 7 Composer keeps installing 8.4.0 (see 8.4.1).
 
 - security: the keys of an array value (the "+" / "-" syntax, e.g. `['page_template' => ['page_template +' => 1]]`) are never used as SQL; the keys of an array value can come from a request, so this affects every "insert()", "update()", "select()", "delete()", "Helper::copyTableRow()" and "Helper::phoneticSearch()" call that gets unchecked request values
 - security: "query()" replaces all placeholders at once; before, a "?" or ":name" in an already inserted value could be replaced, too: if "?" and ":name" are used in the same query, if there are named parameters that are not used in the query, and if the connection is lost and the query is executed again after the reconnect
@@ -18,6 +18,7 @@ They are in a minor version, so that you get them with a normal update.
 - security / breaking: numbers and booleans in a "WHERE"-array are quoted for "=", "<>", "IN" and "NOT IN"; before, MySQL compared a text column with them as numbers, so e.g. `['token' => 0]` or `['token' => false]` (possible with JSON input) matched every text that does not start with a number, and `['token' => 5]` matched "5xyz". Number columns work as before. What is different: a "DATE" / "DATETIME" / "TIMESTAMP" column can not be compared with `0` (use '0000-00-00'), a "YEAR" column with `0` needs '0000', an "ENUM" / "SET" column is compared with its text and not with its index, a number in a "JSON" column does not match in MySQL, and `INF` / `NAN` throw an "InvalidArgumentException" instead of a SQL error
 - security: the error box ("echo_on_error") escapes the error message and the SQL in the HTML, and it is not shown for requests with a forwarding header ("X-Forwarded-For", "X-Real-IP" or "Forwarded"); before, all visitors were "localhost" behind a proxy on the same host, if there is no own "checkForDev()"-function
 - fix `['page_template' => ['page_template +' => 0]]`: it did set the column to 0
+- fix the phpdoc of "fetchAllArrayyYield()" and "getAllTables()" for "voku/arrayy" 7.12: PHPStan reported their return types
 
 8.4.4 (2026-12-18)
 

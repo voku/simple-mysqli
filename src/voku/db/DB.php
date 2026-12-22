@@ -358,7 +358,7 @@ final class DB
      * @param string $glue <p>This is the separator: "," for the "SET"-part, "AND" for the "WHERE"-part.</p>
      *
      * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is invalid or used in the "WHERE"-part, or if a
-     *                                   value in the "WHERE"-part is an empty array</p>
+     *                                   value in the "WHERE"-part is an empty array, infinite or "NAN"</p>
      *
      * @return string
      *
@@ -448,13 +448,16 @@ final class DB
 
             $quoteString = $this->quote_string(\trim($_key));
 
+            // only in a "WHERE": in the "SET"-part a number must stay a number, e.g. for a "BIT"-column
+            $compareAsText = $glue !== ',' && \in_array($_connector, ['=', '<>', 'IN', 'NOT IN'], true);
+
             if (\is_array($_value)) {
                 \reset($_value);
                 $firstKey = (string) \key($_value);
                 $firstValue = \current($_value);
 
                 foreach ($_value as $oldKey => $oldValue) {
-                    $_value[$oldKey] = $this->secure($oldValue);
+                    $_value[$oldKey] = $compareAsText ? $this->secureForComparison($oldValue, true) : $this->secure($oldValue);
                 }
 
                 if ($_connector === 'NOT IN' || $_connector === 'IN') {
@@ -488,7 +491,7 @@ final class DB
                     $_value = $quoteString . ' ' . $matches[2] . ' ' . $this->secure($firstValue);
                 }
             } else {
-                $_value = $this->secure($_value);
+                $_value = $compareAsText ? $this->secureForComparison($_value) : $this->secure($_value);
             }
 
             $_value = (array) $_value;
@@ -2437,6 +2440,55 @@ final class DB
         }
 
         return $var;
+    }
+
+    /**
+     * Like "secure()", but numbers and booleans are quoted, for "=", "<>", "IN" and "NOT IN".
+     *
+     * WARNING: MySQL compares a text with a number as numbers, so "`token` = 0" is true for every text that does not
+     *          start with a number, and "`token` = 5" is true for "5xyz". The type of a value can come from a request
+     *          (e.g. JSON). In quotes, the value is compared as text with a text column and as number with a number
+     *          column (it also uses the same index).
+     *
+     * @param mixed $var
+     * @param bool  $isInList
+     *
+     * @throws \InvalidArgumentException if the value is infinite or "NAN"
+     *
+     * @return mixed
+     */
+    private function secureForComparison($var, bool $isInList = false)
+    {
+        if (\is_array($var)) {
+            $values = [];
+            foreach ($var as $value) {
+                $values[] = $this->secureForComparison($value, true);
+            }
+
+            return \implode(',', $values);
+        }
+
+        if (\is_bool($var)) {
+            $var = (int) $var;
+        }
+
+        // as text it would be 0 for a number column
+        if (\is_float($var) && !\is_finite($var)) {
+            throw new \InvalidArgumentException('An infinite number or "NAN" can not be compared.');
+        }
+
+        // in a list, MySQL can compare text as "DOUBLE" with a number column (e.g. "DECIMAL"), so that a number from 2^53 would
+        // also match its neighbours
+        if ($isInList && \is_int($var) && \abs($var) >= 2 ** 53) {
+            return $var;
+        }
+
+        if (\is_int($var) || \is_float($var)) {
+            // INFO: before PHP 8 the decimal separator depends on the locale
+            return "'" . \str_replace(',', '.', (string) $var) . "'";
+        }
+
+        return $this->secure($var);
     }
 
     /**

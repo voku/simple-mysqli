@@ -2541,6 +2541,14 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
             static::assertSame([2, 3], $ids(['id >' => 1]));
             static::assertSame([1, 2], $ids(['id BETWEEN' => [1, 2]]));
 
+            // a number that can not be compared is an error, as text it would be 0
+            foreach ([\INF, -\INF, \NAN] as $notFinite) {
+                static::assertFalse($this->db->select('test_compare', ['size' => $notFinite]));
+                static::assertFalse($this->db->delete('test_compare', ['size IN' => [$notFinite]]));
+                static::assertFalse($this->db->delete('test_compare', ['size <>' => $notFinite]));
+            }
+            static::assertSame([1, 2, 3], $ids(['id >' => 0]));
+
             // the new values of an "UPDATE" are still numbers, e.g. "'1'" is too long for a "BIT(1)"-column
             static::assertSame(1, $this->db->update('test_compare', ['is_active' => 1], ['id' => 2]));
             static::assertSame(1, $this->db->update('test_compare', ['is_active' => true, 'price' => 3.5], ['id' => 3]));
@@ -2551,6 +2559,45 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
 
         static::assertSame(' `a` = 1 ' . "\n" . ' , `b` = 1.5 ' . "\n", \preg_replace('/ {2,}/', ' ', $this->db->_parseArrayPair(['a' => true, 'b' => 1.5])));
         static::assertSame(" `a` = '1' \n AND `b` = '1.5' \n", \preg_replace('/ {2,}/', ' ', $this->db->_parseArrayPair(['a' => true, 'b' => 1.5], 'AND')));
+    }
+
+    public function testLargeNumbersInTheWhereArrayDoNotMatchTheirNeighbours()
+    {
+        $this->setUpNonVoid();
+
+        // these numbers are the same as "DOUBLE"
+        $first = 9007199254740992;
+        $second = 9007199254740993;
+
+        foreach (['DECIMAL(30,0) NOT NULL', 'BIGINT NOT NULL', 'BIGINT NOT NULL, KEY (number)'] as $type) {
+            static::assertNotFalse($this->db->query('CREATE TEMPORARY TABLE test_large (id INT NOT NULL, number ' . $type . ')'));
+
+            try {
+                static::assertNotFalse($this->db->query("INSERT INTO test_large VALUES (1, {$first}), (2, {$second}), (3, 5), (4, -{$first}), (5, -{$second})"));
+
+                $ids = function (array $where): array {
+                    $result = $this->db->select('test_large', $where);
+                    static::assertInstanceOf(Result::class, $result);
+                    $ids = \array_map('intval', $result->fetchAllColumn('id'));
+                    \sort($ids);
+
+                    return $ids;
+                };
+
+                static::assertSame([1], $ids(['number' => $first]), $type);
+                static::assertSame([2], $ids(['number' => $second]), $type);
+                static::assertSame([2, 3, 4, 5], $ids(['number <>' => $first]), $type);
+                static::assertSame([1, 3], $ids(['number IN' => [$first, 5]]), $type);
+                static::assertSame([1, 3], $ids(['number IN' => [[$first], 5]]), $type);
+                static::assertSame([1], $ids(['number IN' => [$first, null]]), $type);
+                static::assertSame([4], $ids(['number IN' => [-$first, 6]]), $type);
+                static::assertSame([2, 4, 5], $ids(['number NOT IN' => [$first, 5]]), $type);
+                static::assertSame(2, $this->db->delete('test_large', ['number IN' => [$second, 5]]), $type);
+                static::assertSame([1, 4, 5], $ids(['id >' => 0]), $type);
+            } finally {
+                $this->db->query('DROP TEMPORARY TABLE test_large');
+            }
+        }
     }
 
     public function testTheErrorBoxIsEscapedAndOnlyForLocalRequests()

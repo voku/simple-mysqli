@@ -457,7 +457,7 @@ final class DB
                 $firstValue = \current($_value);
 
                 foreach ($_value as $oldKey => $oldValue) {
-                    $_value[$oldKey] = $compareAsText ? $this->secureForComparison($oldValue) : $this->secure($oldValue);
+                    $_value[$oldKey] = $compareAsText ? $this->secureForComparison($oldValue, true) : $this->secure($oldValue);
                 }
 
                 if ($_connector === 'NOT IN' || $_connector === 'IN') {
@@ -2451,17 +2451,35 @@ final class DB
      *          column (it also uses the same index).
      *
      * @param mixed $var
+     * @param bool  $isInList
      *
      * @return mixed
      */
-    private function secureForComparison($var)
+    private function secureForComparison($var, bool $isInList = false)
     {
         if (\is_array($var)) {
-            return \implode(',', \array_map([$this, 'secureForComparison'], $var));
+            $values = [];
+            foreach ($var as $value) {
+                $values[] = $this->secureForComparison($value, true);
+            }
+
+            return \implode(',', $values);
         }
 
         if (\is_bool($var)) {
             $var = (int) $var;
+        }
+
+        // these numbers stay numbers:
+        // - "'INF'" and "'NAN'" would be 0 for a number column, without the quotes they are a SQL error
+        // - in a list, MySQL can compare text as "DOUBLE" with a number column (e.g. "DECIMAL"), so that a number from 2^53
+        //   would also match its neighbours
+        if (
+            (\is_float($var) && !\is_finite($var))
+            ||
+            ($isInList && \is_int($var) && \abs($var) >= 2 ** 53)
+        ) {
+            return $var;
         }
 
         if (\is_int($var) || \is_float($var)) {

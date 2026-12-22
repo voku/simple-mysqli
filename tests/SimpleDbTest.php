@@ -2541,11 +2541,16 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
             static::assertSame([2, 3], $ids(['id >' => 1]));
             static::assertSame([1, 2], $ids(['id BETWEEN' => [1, 2]]));
 
-            // a number that can not be compared is an error, as text it would be 0
+            // as text these numbers would be 0
             foreach ([\INF, -\INF, \NAN] as $notFinite) {
-                static::assertFalse($this->db->select('test_compare', ['size' => $notFinite]));
-                static::assertFalse($this->db->delete('test_compare', ['size IN' => [$notFinite]]));
-                static::assertFalse($this->db->delete('test_compare', ['size <>' => $notFinite]));
+                foreach ([['size' => $notFinite], ['size <>' => $notFinite], ['size IN' => [$notFinite]]] as $whereArray) {
+                    try {
+                        $this->db->delete('test_compare', $whereArray);
+                        static::fail('This number can not be compared.');
+                    } catch (\InvalidArgumentException $e) {
+                        static::assertSame('An infinite number or "NAN" can not be compared.', $e->getMessage());
+                    }
+                }
             }
             static::assertSame([1, 2, 3], $ids(['id >' => 0]));
 

@@ -358,7 +358,7 @@ final class DB
      * @param string $glue <p>This is the separator: "," for the "SET"-part, "AND" for the "WHERE"-part.</p>
      *
      * @throws \InvalidArgumentException <p>if the column "+" / "-" syntax is invalid or used in the "WHERE"-part, or if a
-     *                                   value in the "WHERE"-part is an empty array</p>
+     *                                   value in the "WHERE"-part is an empty array, infinite or "NAN"</p>
      *
      * @return string
      *
@@ -2453,6 +2453,8 @@ final class DB
      * @param mixed $var
      * @param bool  $isInList
      *
+     * @throws \InvalidArgumentException if the value is infinite or "NAN"
+     *
      * @return mixed
      */
     private function secureForComparison($var, bool $isInList = false)
@@ -2470,15 +2472,14 @@ final class DB
             $var = (int) $var;
         }
 
-        // these numbers stay numbers:
-        // - "'INF'" and "'NAN'" would be 0 for a number column, without the quotes they are a SQL error
-        // - in a list, MySQL can compare text as "DOUBLE" with a number column (e.g. "DECIMAL"), so that a number from 2^53
-        //   would also match its neighbours
-        if (
-            (\is_float($var) && !\is_finite($var))
-            ||
-            ($isInList && \is_int($var) && \abs($var) >= 2 ** 53)
-        ) {
+        // as text it would be 0 for a number column
+        if (\is_float($var) && !\is_finite($var)) {
+            throw new \InvalidArgumentException('An infinite number or "NAN" can not be compared.');
+        }
+
+        // in a list, MySQL can compare text as "DOUBLE" with a number column (e.g. "DECIMAL"), so that a number from 2^53 would
+        // also match its neighbours
+        if ($isInList && \is_int($var) && \abs($var) >= 2 ** 53) {
             return $var;
         }
 

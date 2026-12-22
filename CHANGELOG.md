@@ -1,7 +1,10 @@
 Changelog
 =========
 
-Unreleased
+8.5.0 (2026-12-22)
+
+This release fixes several security issues, please update. Some of the fixes change the behavior ("breaking" below).
+They are in a minor version, so that you get them with a normal update.
 
 - security: the keys of an array value (the "+" / "-" syntax, e.g. `['page_template' => ['page_template +' => 1]]`) are never used as SQL; the keys of an array value can come from a request, so this affects every "insert()", "update()", "select()", "delete()", "Helper::copyTableRow()" and "Helper::phoneticSearch()" call that gets unchecked request values
 - security: "query()" replaces all placeholders at once; before, a "?" or ":name" in an already inserted value could be replaced, too: if "?" and ":name" are used in the same query, if there are named parameters that are not used in the query, and if the connection is lost and the query is executed again after the reconnect

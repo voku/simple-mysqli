@@ -145,6 +145,9 @@ Here is a list of connectors for the "WHERE"-array:
 
 INFO: use an array as $value for "[NOT] IN" and "[NOT] BETWEEN"
 
+INFO: numbers and booleans are quoted for "=", "<>", "IN" and "NOT IN", so that e.g. `['token' => 0]` does not match every text
+(MySQL compares a text column with an unquoted number as numbers).
+
 INFO: use + / - in the value not in the key of the $data (only for INSERT / UPDATE, not in the "WHERE"-array): the value must be
 an array with exactly one entry, with the same column + " +" or " -" as key and a number as value. Everything else (e.g. another column)
 throws an "InvalidArgumentException".
@@ -251,6 +254,14 @@ Binding parameters is a good way of preventing mysql injections as the parameter
   } else {
     echo "user not found";
   }
+```
+
+WARNING: the type of a parameter is not changed here, so a number or boolean is not quoted (e.g. for "LIMIT"). MySQL compares a text column
+with an unquoted number as numbers: `token = 0` matches every text that does not start with a number. If the type of a value
+can come from a request (e.g. JSON), cast it to the type of the column:
+
+```php
+  $result = $db->query('SELECT * FROM users WHERE token = :token', ['token' => (string) $json->token]);
 ```
 
 #### Transactions
@@ -706,7 +717,7 @@ To debug mysql errors, use `$db->errors()` to fetch all errors (returns false if
   }
 ```
 
-But the easiest way for debugging is to configure "DB"-Class via "DB::getInstance()" to show errors and exit on error (see the example above). Now you can see SQL-errors in your browser if you are working on "localhost" or you can implement your own "checkForDev()" via a simple function, you don't need to extend the "Debug"-Class. If you will receive error-messages via e-mail, you can implement your own "mailToAdmin()"-function instead of extending the "Debug"-Class.
+But the easiest way for debugging is to configure "DB"-Class via "DB::getInstance()" to show errors and exit on error (see the example above). Now you can see SQL-errors in your browser if you are working on "localhost" (without a proxy) or you can implement your own "checkForDev()" via a simple function, you don't need to extend the "Debug"-Class. If you will receive error-messages via e-mail, you can implement your own "mailToAdmin()"-function instead of extending the "Debug"-Class.
 
 ### Changelog
 

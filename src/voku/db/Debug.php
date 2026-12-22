@@ -101,6 +101,9 @@ class Debug
      * if the script is called via CLI. But you can also overwrite this method or
      * you can implement a global "checkForDev()"-function.
      *
+     * A request with a forwarding header (e.g. "X-Forwarded-For") is not from localhost: the remote-ip-address is only
+     * the address of the proxy.
+     *
      * @return bool
      */
     public function checkForDev(): bool
@@ -120,11 +123,17 @@ class Debug
                 $noDev !== 1
                 &&
                 (
-                    $remoteIpAddress === '127.0.0.1'
-                    ||
-                    $remoteIpAddress === '::1'
-                    ||
                     \PHP_SAPI === 'cli'
+                    ||
+                    (
+                        ($remoteIpAddress === '127.0.0.1' || $remoteIpAddress === '::1')
+                        &&
+                        !isset($_SERVER['HTTP_X_FORWARDED_FOR'])
+                        &&
+                        !isset($_SERVER['HTTP_X_REAL_IP'])
+                        &&
+                        !isset($_SERVER['HTTP_FORWARDED'])
+                    )
                 )
             ) {
                 $return = true;
@@ -187,9 +196,9 @@ class Debug
                 <div class="OBJ-mysql-box" style="border: ' . $box_border . '; background: ' . $box_bg . '; padding: 10px; margin: 10px;">
                   <b style="font-size: 14px;">MYSQL Error:</b>
                   <code style="display: block;">
-                    Error:' . $error . '
+                    Error:' . \htmlspecialchars((string) $error, \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8') . '
                     <br><br>
-                    Trace: ' . $fileInfo['path'] . '
+                    Trace: ' . \htmlspecialchars($fileInfo['path'], \ENT_QUOTES | \ENT_SUBSTITUTE, 'UTF-8') . '
                   </code>
                 </div>
                 ';

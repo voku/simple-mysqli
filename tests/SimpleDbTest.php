@@ -2472,6 +2472,132 @@ final class SimpleDbTest extends \PHPUnit\Framework\TestCase
         static::assertFalse($return);
     }
 
+    public function testNumbersAndBooleansAreComparedAsTextInTheWhereArray()
+    {
+        $this->setUpNonVoid();
+
+        $where = [
+            ['token' => 0],
+            ['token' => false],
+            ['token' => 5],
+            ['token' => 5.0],
+            ['token IN' => [0, false]],
+            ['token IN' => [[0], 5]],
+            ['token' => [0]],
+            ['token OR' => [0, 5]],
+            ['token' => 'abc', 'secret' => 0],
+        ];
+
+        static::assertNotFalse($this->db->query('CREATE TEMPORARY TABLE test_compare (
+            id INT NOT NULL,
+            token VARCHAR(40) NOT NULL,
+            secret VARCHAR(40) NOT NULL,
+            price DECIMAL(10,2) NOT NULL,
+            size DOUBLE NOT NULL,
+            is_active BIT(1) NOT NULL
+        )'));
+
+        try {
+            static::assertNotFalse($this->db->query("INSERT INTO test_compare VALUES
+                (1, 'abc', 'xyz', 1.50, 0.25, b'1'),
+                (2, '5xyz', 'def', 2, -3, b'0'),
+                (3, '7', '0', 0, 0, b'0')
+            "));
+
+            $ids = function (array $where): array {
+                $result = $this->db->select('test_compare', $where);
+                static::assertInstanceOf(Result::class, $result);
+
+                return \array_map('intval', $result->fetchAllColumn('id'));
+            };
+
+            // a number or boolean does not match a text that is only the same as number
+            foreach ($where as $whereArray) {
+                static::assertSame([], $ids($whereArray), \print_r($whereArray, true));
+                static::assertSame(0, $this->db->delete('test_compare', $whereArray), \print_r($whereArray, true));
+                static::assertSame(0, $this->db->update('test_compare', ['id' => 99], $whereArray), \print_r($whereArray, true));
+            }
+            static::assertSame([1, 2, 3], $ids(['token <>' => 0]));
+            static::assertSame([1, 2, 3], $ids(['token NOT IN' => [0, 5]]));
+
+            // the same text
+            static::assertSame([3], $ids(['token' => 7]));
+            static::assertSame([1, 2], $ids(['token <>' => 7]));
+            static::assertSame([3], $ids(['secret' => false]));
+
+            // number columns
+            static::assertSame([2], $ids(['id' => 2]));
+            static::assertSame([2], $ids(['id' => 2.0]));
+            static::assertSame([1], $ids(['id' => true]));
+            static::assertSame([1, 3], $ids(['id IN' => [1, 3]]));
+            static::assertSame([2], $ids(['id NOT IN' => [1, 3]]));
+            static::assertSame([1], $ids(['price' => 1.5]));
+            static::assertSame([2], $ids(['price' => 2]));
+            static::assertSame([1], $ids(['size' => 0.25]));
+            static::assertSame([2], $ids(['size' => -3]));
+            static::assertSame([1], $ids(['is_active' => 1]));
+            static::assertSame([1], $ids(['is_active' => true]));
+            static::assertSame([2, 3], $ids(['is_active' => false]));
+            static::assertSame([2, 3], $ids(['id >' => 1]));
+            static::assertSame([1, 2], $ids(['id BETWEEN' => [1, 2]]));
+
+            // the new values of an "UPDATE" are still numbers, e.g. "'1'" is too long for a "BIT(1)"-column
+            static::assertSame(1, $this->db->update('test_compare', ['is_active' => 1], ['id' => 2]));
+            static::assertSame(1, $this->db->update('test_compare', ['is_active' => true, 'price' => 3.5], ['id' => 3]));
+            static::assertSame([1, 2, 3], $ids(['is_active' => true]));
+        } finally {
+            $this->db->query('DROP TEMPORARY TABLE test_compare');
+        }
+
+        static::assertSame(' `a` = 1 ' . "\n" . ' , `b` = 1.5 ' . "\n", \preg_replace('/ {2,}/', ' ', $this->db->_parseArrayPair(['a' => true, 'b' => 1.5])));
+        static::assertSame(" `a` = '1' \n AND `b` = '1.5' \n", \preg_replace('/ {2,}/', ' ', $this->db->_parseArrayPair(['a' => true, 'b' => 1.5], 'AND')));
+    }
+
+    public function testTheErrorBoxIsEscapedAndOnlyForLocalRequests()
+    {
+        // INFO: the HTML is only used outside of the CLI, so this needs a (local) web server
+        $socket = \stream_socket_server('tcp://127.0.0.1:0');
+        static::assertNotFalse($socket);
+        $address = \stream_socket_get_name($socket, false);
+        \fclose($socket);
+
+        $process = \proc_open(
+            (\PHP_OS_FAMILY === 'Windows' ? '' : 'exec ') . \escapeshellarg(\PHP_BINARY) . ' -S ' . $address . ' ' . \escapeshellarg(__DIR__ . '/fixtures/error_box.php'),
+            [['pipe', 'r'], ['file', \PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w'], ['file', \PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null', 'w']],
+            $pipes
+        );
+        static::assertNotFalse($process);
+
+        try {
+            $request = static function (string $header = '') use ($address) {
+                $context = \stream_context_create(['http' => ['header' => $header, 'timeout' => 5]]);
+                for ($i = 0; $i < 100; ++$i) {
+                    $html = @\file_get_contents('http://' . $address . '/', false, $context);
+                    if ($html !== false) {
+                        return $html;
+                    }
+                    \usleep(50000);
+                }
+
+                return false;
+            };
+
+            $html = $request();
+            static::assertIsString($html);
+            static::assertStringContainsString('MYSQL Error:', $html);
+            static::assertStringContainsString('&lt;script&gt;alert(&quot;1&quot;)&lt;/script&gt; &#039;', $html);
+            static::assertStringNotContainsString('<script>', $html);
+
+            // from a proxy on the same host
+            foreach (['X-Forwarded-For: 192.0.2.1', 'X-Real-IP: 192.0.2.1', 'Forwarded: for=192.0.2.1'] as $header) {
+                static::assertSame('', $request($header), $header);
+            }
+        } finally {
+            \proc_terminate($process);
+            \proc_close($process);
+        }
+    }
+
     public function testQueryErrorHandling()
     {
         $this->setUpNonVoid();
